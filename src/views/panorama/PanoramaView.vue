@@ -120,50 +120,55 @@ async function sharePanorama() {
       </div>
     </div>
 
-    <div id="brand" class="brand viewer-ui">360° PANORAMA</div>
+    <div class="viewer-topbar">
+      <div id="brand" class="brand viewer-ui">
+        <span class="brand__full">360° PANORAMA</span>
+        <span class="brand__short">360°</span>
+      </div>
 
-    <div id="viewer-actions" class="viewer-actions">
-      <label class="share-time viewer-ui" title="分享链接有效期">
-        <span>有效期</span>
-        <select v-model="shareTime">
-          <option value="1h">1 小时</option>
-          <option value="12h">12 小时</option>
-          <option value="24h">24 小时</option>
-          <option value="72h">72 小时</option>
-        </select>
-      </label>
-      <button
-        id="share-btn"
-        type="button"
-        class="action-btn viewer-ui"
-        :disabled="sharing"
-        title="上传到 Litterbox 并复制分享链接"
-        @click="sharePanorama"
-      >
-        {{ sharing ? '分享中…' : '分享' }}
-      </button>
-      <button
-        id="corner-upload"
-        type="button"
-        class="action-btn viewer-ui"
-        title="上传全景图"
-        @click="pickPanorama"
-      >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.8"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
+      <div id="viewer-actions" class="viewer-actions">
+        <label class="share-time viewer-ui" title="分享链接有效期">
+          <span>有效期</span>
+          <select v-model="shareTime">
+            <option value="1h">1 小时</option>
+            <option value="12h">12 小时</option>
+            <option value="24h">24 小时</option>
+            <option value="72h">72 小时</option>
+          </select>
+        </label>
+        <button
+          id="share-btn"
+          type="button"
+          class="action-btn viewer-ui"
+          :disabled="sharing"
+          title="上传到 Litterbox 并复制分享链接"
+          @click="sharePanorama"
         >
-          <path d="M12 16V7" />
-          <path d="M8.5 10.5 12 7l3.5 3.5" />
-          <path d="M5 17.5v1A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-1" />
-        </svg>
-        <span class="label">上传全景</span>
-      </button>
+          {{ sharing ? '分享中…' : '分享' }}
+        </button>
+        <button
+          id="corner-upload"
+          type="button"
+          class="action-btn viewer-ui"
+          title="上传全景图"
+          @click="pickPanorama"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 16V7" />
+            <path d="M8.5 10.5 12 7l3.5 3.5" />
+            <path d="M5 17.5v1A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-1" />
+          </svg>
+          <span class="label">上传全景</span>
+        </button>
+      </div>
     </div>
 
     <div id="loading" class="loading">加载全景中…</div>

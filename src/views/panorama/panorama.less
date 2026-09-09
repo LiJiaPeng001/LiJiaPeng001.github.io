@@ -42,20 +42,39 @@
   transition: opacity 0.4s ease;
 }
 
-.panorama-page .brand {
+.panorama-page .viewer-topbar {
   position: fixed;
-  top: 28px;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  min-height: 64px;
+  padding: 22px;
+  pointer-events: none;
+}
+
+.panorama-page .brand {
+  position: absolute;
   left: 50%;
-  transform: translateX(-50%);
+  top: 50%;
+  transform: translate(-50%, -50%);
   color: rgba(255, 255, 255, 0.75);
   font-size: 14px;
   font-weight: 500;
   letter-spacing: 0.2em;
   pointer-events: none;
-  z-index: 2;
   text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
   opacity: 0;
   transition: opacity 0.4s ease;
+  line-height: 1;
+}
+
+.panorama-page .brand__short {
+  display: none;
 }
 
 .panorama-page .viewer-ui.visible {
@@ -63,10 +82,8 @@
 }
 
 .panorama-page .viewer-actions {
-  position: fixed;
-  top: 22px;
-  right: 22px;
-  z-index: 4;
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -322,15 +339,42 @@ html.android .panorama-page .gate-card {
 }
 
 @media (max-width: 640px) {
+  .panorama-page .viewer-topbar {
+    justify-content: space-between;
+    min-height: 56px;
+    padding:
+      max(14px, env(safe-area-inset-top))
+      max(12px, env(safe-area-inset-right))
+      14px
+      max(14px, env(safe-area-inset-left));
+  }
+
+  .panorama-page .brand {
+    position: static;
+    left: auto;
+    top: auto;
+    transform: none;
+    font-size: 12px;
+    letter-spacing: 0.14em;
+  }
+
+  .panorama-page .brand__full {
+    display: none;
+  }
+
+  .panorama-page .brand__short {
+    display: inline;
+  }
+
   .panorama-page .viewer-actions {
-    top: 16px;
-    right: 14px;
     gap: 6px;
+    flex-wrap: nowrap;
   }
 
   .panorama-page .share-time {
     padding: 7px 10px;
     font-size: 11px;
+    flex-shrink: 0;
   }
 
   .panorama-page .share-time span {
@@ -338,17 +382,17 @@ html.android .panorama-page .gate-card {
   }
 
   .panorama-page .action-btn {
-    padding: 9px 13px;
+    padding: 9px 12px;
     font-size: 12px;
+    flex-shrink: 0;
   }
 
   .panorama-page .action-btn .label {
     display: none;
   }
 
-  .panorama-page .brand {
-    font-size: 12px;
-    top: 22px;
+  .panorama-page .hint {
+    bottom: max(28px, calc(12px + env(safe-area-inset-bottom)));
   }
 
   .panorama-page .gate-card {

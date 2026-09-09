@@ -15,6 +15,10 @@ function goPanorama() {
 
 <template>
   <section class="home" aria-label="个人站首页">
+    <div class="home__brand" aria-hidden="true">
+      <span class="home__brand-text">peeeng</span>
+    </div>
+
     <div class="home__fx" aria-hidden="true">
       <div class="home__field">
         <div v-for="row in rows" :key="row.id" class="home__marquee">
@@ -68,6 +72,29 @@ function goPanorama() {
   color: var(--fg);
   background: var(--bg);
   font-family: var(--font-body);
+}
+
+.home__brand {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  overflow: visible;
+  padding: 1.2rem clamp(1.25rem, 4vw, 3rem) 1.15rem;
+  pointer-events: none;
+  user-select: none;
+}
+
+.home__brand-text {
+  display: inline-block;
+  overflow: visible;
+  padding: 0.04em 0.02em 0.1em;
+  font-family: var(--font-brand);
+  font-size: 1.28rem;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.06em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
 .home__fx {
