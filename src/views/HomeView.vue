@@ -23,6 +23,10 @@ function goRacer() {
 function goMetro() {
   router.push('/metro')
 }
+
+function goCards() {
+  router.push('/cards')
+}
 </script>
 
 <template>
@@ -62,6 +66,9 @@ function goMetro() {
         </button>
         <button type="button" class="home__btn home__btn--ghost" @click="goMetro">
           算地铁涨价
+        </button>
+        <button type="button" class="home__btn home__btn--ghost" @click="goCards">
+          玩百亿抽卡
         </button>
         <a
           class="home__btn home__btn--ghost"

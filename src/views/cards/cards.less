@@ -1,0 +1,49 @@
+.cards {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  background: #07070d;
+  color: #f4f1ea;
+  font-family: 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+}
+
+.cards__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.7rem 0.9rem;
+}
+
+.cards__back {
+  appearance: none;
+  padding: 0.32rem 0.75rem;
+  border: 1px solid rgba(244, 241, 234, 0.24);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.cards__back:hover,
+.cards__back:focus-visible {
+  background: rgba(244, 241, 234, 0.1);
+}
+
+.cards__mark {
+  margin: 0;
+  font-family: 'Avenir Next', Avenir, 'Segoe UI', 'Trebuchet MS', sans-serif;
+  font-size: 0.95rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+
+.cards__frame {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: #07070d;
+}

@@ -29,6 +29,11 @@ const router = createRouter({
       name: 'metro',
       component: () => import('@/views/metro/MetroFareView.vue'),
     },
+    {
+      path: '/cards',
+      name: 'cards',
+      component: () => import('@/views/cards/CardsView.vue'),
+    },
   ],
 })
 
