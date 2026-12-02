@@ -19,6 +19,10 @@ function goShooter() {
 function goRacer() {
   router.push('/race')
 }
+
+function goMetro() {
+  router.push('/metro')
+}
 </script>
 
 <template>
@@ -55,6 +59,9 @@ function goRacer() {
         </button>
         <button type="button" class="home__btn home__btn--ghost" @click="goRacer">
           玩夜间赛道
+        </button>
+        <button type="button" class="home__btn home__btn--ghost" @click="goMetro">
+          算地铁涨价
         </button>
         <a
           class="home__btn home__btn--ghost"
