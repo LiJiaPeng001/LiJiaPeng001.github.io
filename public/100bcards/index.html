@@ -387,6 +387,7 @@ h1 .number{background:linear-gradient(100deg,#9a6a22,#d9a94e 40%,#b98432 62%,#8a
 .binder h2{color:var(--ink)}.binder p{color:var(--dim)}
 .binder-tabs{border-color:#221b2514;background:#fff;box-shadow:0 2px 6px #00000014}
 .binder-tabs button{color:var(--dim)}.binder-tabs button[aria-pressed=true]{background:#221b25;color:#fff}
+.binder-card.unowned .thumb,.binder-card.unowned .binder-meta{filter:grayscale(1);opacity:.55}
 .tier-filter{display:flex;gap:8px;margin:0 0 16px}
 .tier-filter .rarity{font-size:11.5px;padding:.55em 1em;border-radius:99px;box-shadow:0 2px 5px #0000002e,inset 0 1px 0 #ffffff80;transition:opacity .2s,transform .2s var(--ease)}
 .tier-filter.active .rarity:not([aria-pressed=true]){opacity:.45}
@@ -1316,7 +1317,7 @@ html.tab-layout #frame>main>section:not(#homeView){flex-shrink:0;padding-top:12p
   </section>
   <section class="binder" id="binderView" hidden aria-labelledby="binderTitle">
     <h2 id="binderTitle">图鉴</h2><p id="binderCount"></p>
-    <div class="binder-tabs"><button id="allTab" aria-pressed="true">全部</button><button id="favoritesTab" aria-pressed="false">已收藏</button></div>
+    <div class="binder-tabs"><button id="allTab" aria-pressed="true">全部</button><button id="drawnTab" aria-pressed="false">已抽中</button><button id="favoritesTab" aria-pressed="false">已收藏</button></div>
     <div class="tier-filter" id="tierFilter"></div>
     <div id="binderList" class="binder-list"></div>
     <nav class="pager" id="binderPager" hidden aria-label="翻页"></nav>
@@ -11288,6 +11289,22 @@ if(I18N['vi'])I18N['vi'].pats.goldLv="Miễn phí ở cấp $1";
 if(I18N['th'])I18N['th'].pats.goldLv="ฟรีที่เลเวล $1";
 if(I18N['hi'])I18N['hi'].pats.goldLv="स्तर $1 पर मुफ़्त";
 if(I18N['ar'])I18N['ar'].pats.goldLv="مجانًا عند المستوى $1";
+if(I18N['en']?.words)I18N['en'].words['已抽中']="Drawn";
+if(I18N['zh-Hant']?.words)I18N['zh-Hant'].words['已抽中']="已抽中";
+if(I18N['ja']?.words)I18N['ja'].words['已抽中']="獲得済み";
+if(I18N['ko']?.words)I18N['ko'].words['已抽中']="뽑은 카드";
+if(I18N['es']?.words)I18N['es'].words['已抽中']="Obtenidas";
+if(I18N['pt']?.words)I18N['pt'].words['已抽中']="Obtidas";
+if(I18N['fr']?.words)I18N['fr'].words['已抽中']="Obtenues";
+if(I18N['de']?.words)I18N['de'].words['已抽中']="Gezogen";
+if(I18N['it']?.words)I18N['it'].words['已抽中']="Ottenute";
+if(I18N['ru']?.words)I18N['ru'].words['已抽中']="Полученные";
+if(I18N['id']?.words)I18N['id'].words['已抽中']="Didapat";
+if(I18N['tr']?.words)I18N['tr'].words['已抽中']="Çekilenler";
+if(I18N['vi']?.words)I18N['vi'].words['已抽中']="Đã rút";
+if(I18N['th']?.words)I18N['th'].words['已抽中']="ที่สุ่มได้";
+if(I18N['hi']?.words)I18N['hi'].words['已抽中']="मिले कार्ड";
+if(I18N['ar']?.words)I18N['ar'].words['已抽中']="المسحوبة";
 
 
 /* ===================== presentation layer: sound, motion, interface ===================== */
@@ -11864,7 +11881,7 @@ function cardGrade({tier,score},key=''){
 const serial=p=>`<span class="serial">NO. ${String(p.id).padStart(11,'0')}</span>`;
 const views={home:byId('homeView'),result:byId('resultView'),binder:byId('binderView'),market:byId('marketView'),trophy:byId('trophyView')};
 const stage=byId('stage'),pouch=byId('pouch'),card=byId('personCard'),cardStage=byId('cardStage'),dialog=byId('dialog'),packWrap=byId('packWrap');
-let screen='home',viewed=null,resultSource='home',binderReturn=null,opening=false,binderFilter=false,binderTier=null,binderPage=0,returnFocus=null;
+let screen='home',viewed=null,resultSource='home',binderReturn=null,opening=false,binderFilter='all',binderTier=null,binderPage=0,returnFocus=null;
 const BINDER_PAGE=20;
 const tierFilter=byId('tierFilter'),tierOfKey=new Map();
 tierFilter.innerHTML=RARITIES.map((rarity,tier)=>`<button type="button" class="rarity ${rarity.key}" data-tier="${tier}" aria-pressed="false">${rarity.key}</button>`).join('');
@@ -11930,9 +11947,11 @@ function updateFavoriteButton(button,active){
 }
 function favoriteState(){
   const button=byId('favoriteButton');
+  button.hidden=!!viewed&&!save.keys.includes(personKey(viewed));
   updateFavoriteButton(button,!!viewed&&save.favorites.includes(personKey(viewed)));
 }
 function toggleFavorite(key,button){
+  if(!save.keys.includes(key))return false;
   const index=save.favorites.indexOf(key);
   const active=index===-1;
   if(active){
@@ -12588,34 +12607,59 @@ function finishPack(){
 function updateBinderCount(){
   byId('binderCount').textContent=`已收录 ${number(save.keys.length)} 张卡 · ${number(save.favorites.length)} 张已收藏`;
 }
+// The whole catalogue: one card per famous person (the newest drawn one, or an adult age), then every other drawn card.
+let famousCatalogue=null;
+function catalogueKey(id){
+  const identity=identityOf(id),adult=age=>age>=216;
+  const ages=historicalAgeBoundaries(identity).slice(0,-1);
+  if(!ages.some(adult)&&identity.maxAge>=216)ages.push(216);
+  let best=null;
+  for(const age of ages){
+    const person=snapshot(identity,clamp(age,0,identity.maxAge)),key=personKey(person);
+    if(!validKey(key))continue;
+    if(!best||adult(age)&&!adult(best.age)||adult(age)===adult(best.age)&&person.score>=best.score)best={key,age,score:person.score};
+  }
+  return best?.key;
+}
+function allCardKeys(){
+  famousCatalogue??=HISTORICAL_FAME_ORDER.filter(id=>!retiredHistoricalIds.has(id)).map(id=>[String(id),catalogueKey(id)]).filter(([,key])=>key);
+  const newestOwned=new Map();
+  for(const key of save.keys)newestOwned.set(key.split(':')[0],key);
+  const famousIds=new Set(famousCatalogue.map(([id])=>id));
+  const famous=famousCatalogue.map(([id,key])=>newestOwned.get(id)??key);
+  const others=save.keys.filter(key=>!famousIds.has(key.split(':')[0])).reverse();
+  return [...famous,...others];
+}
 function renderBinder(){
   const list=byId('binderList');
-  const favored=new Set(save.favorites);
-  let keys=binderFilter?save.keys.filter(key=>favored.has(key)):save.keys;
+  const favored=new Set(save.favorites),owned=new Set(save.keys);
+  let keys=binderFilter==='all'?allCardKeys():
+    (binderFilter==='favorites'?save.keys.filter(key=>favored.has(key)):save.keys).slice().reverse();
   if(binderTier!==null)keys=keys.filter(key=>keyTier(key)===binderTier);
   tierFilter.classList.toggle('active',binderTier!==null);
   tierFilter.querySelectorAll('button').forEach(button=>button.setAttribute('aria-pressed',String(Number(button.dataset.tier)===binderTier)));
-  byId('allTab').setAttribute('aria-pressed',String(!binderFilter));
-  byId('favoritesTab').setAttribute('aria-pressed',String(binderFilter));
+  byId('allTab').setAttribute('aria-pressed',String(binderFilter==='all'));
+  byId('drawnTab').setAttribute('aria-pressed',String(binderFilter==='drawn'));
+  byId('favoritesTab').setAttribute('aria-pressed',String(binderFilter==='favorites'));
   updateBinderCount();
   const pages=Math.max(1,Math.ceil(keys.length/BINDER_PAGE));binderPage=Math.min(binderPage,pages-1);
   const pager=byId('binderPager');pager.hidden=pages<=1;
   pager.innerHTML=`<button type="button" data-page="-1" aria-label="上一页" ${binderPage?'':'disabled'}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button><span><b>${binderPage+1}</b> / ${pages}</span><button type="button" data-page="1" aria-label="下一页" ${binderPage<pages-1?'':'disabled'}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`;
   if(keys.length===0){
-    list.innerHTML=`<p class="empty">${binderFilter?'暂无收藏':'暂无卡片'}</p>`;
+    list.innerHTML=`<p class="empty">${binderFilter==='favorites'?'暂无收藏':'暂无卡片'}</p>`;
     return;
   }
-  const end=keys.length-binderPage*BINDER_PAGE,people=keys.slice(Math.max(0,end-BINDER_PAGE),end).reverse().map(loadCollectedPerson);
+  const people=keys.slice(binderPage*BINDER_PAGE,(binderPage+1)*BINDER_PAGE).map(loadCollectedPerson);
   list.innerHTML=people.map((p,i)=>{
-    const key=personKey(p),active=favored.has(key);
+    const key=personKey(p),active=favored.has(key),mine=owned.has(key);
     const label=active?'取消收藏':'收藏档案';
-    return `<article class="binder-card rarity-frame ${RARITIES[p.tier].key}" style="--i:${Math.min(i,12)}">
+    return `<article class="binder-card rarity-frame ${RARITIES[p.tier].key}${mine?'':' unowned'}" style="--i:${Math.min(i,12)}">
       <button type="button" class="binder-open" data-person="${key}">
         <span class="thumb"><canvas width="336" height="176" aria-hidden="true"></canvas></span>
         <span class="binder-meta"><strong>${safe(nameOf(p))}</strong><small>${safe(p.place)} · ${Math.floor(p.age/12)||p.age}${p.age>=12?'岁':'个月'}</small></span>
       </button>
       <div class="portrait-meta binder-portrait-meta">${serial(p)}${cardGrade(p,key)}</div>
-      <button type="button" class="binder-favorite favorite" data-favorite="${key}" aria-pressed="${active}" aria-label="${label}" title="${label}">${icon('heart')}</button>
+      ${mine?`<button type="button" class="binder-favorite favorite" data-favorite="${key}" aria-pressed="${active}" aria-label="${label}" title="${label}">${icon('heart')}</button>`:''}
     </article>`;
   }).join('');
   list.querySelectorAll('canvas').forEach((canvas,i)=>portrait(canvas,people[i]));
@@ -12789,8 +12833,9 @@ byId('binderButton').addEventListener('click',()=>{
   if(opening||chestBusy||screen==='binder')return;
   sfx('nav');showBinder();
 });
-byId('allTab').addEventListener('click',()=>{sfx('tick');binderFilter=false;binderPage=0;renderBinder();});
-byId('favoritesTab').addEventListener('click',()=>{sfx('tick');binderFilter=true;binderPage=0;renderBinder();});
+byId('allTab').addEventListener('click',()=>{sfx('tick');binderFilter='all';binderPage=0;renderBinder();});
+byId('drawnTab').addEventListener('click',()=>{sfx('tick');binderFilter='drawn';binderPage=0;renderBinder();});
+byId('favoritesTab').addEventListener('click',()=>{sfx('tick');binderFilter='favorites';binderPage=0;renderBinder();});
 tierFilter.addEventListener('click',event=>{
   const button=event.target.closest('[data-tier]');
   if(!button)return;
@@ -12802,7 +12847,7 @@ byId('binderList').addEventListener('click',event=>{
   const favorite=event.target.closest('[data-favorite]');
   if(favorite){
     const active=toggleFavorite(favorite.dataset.favorite,favorite);
-    if(binderFilter&&!active){
+    if(binderFilter==='favorites'&&!active){
       renderBinder();
       byId('favoritesTab').focus({preventScroll:true});
     }else{
