@@ -66,9 +66,47 @@
   line-height: 1.6;
 }
 
+.metro__route {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.95rem;
+}
+
+.metro__fields {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.95rem;
+  min-width: 0;
+}
+
 .metro__field {
   position: relative;
-  margin-top: 0.95rem;
+}
+
+.metro__swap {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2.55rem;
+  height: 2.55rem;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.metro__swap svg {
+  width: 1.15rem;
+  height: 1.15rem;
+}
+
+.metro__swap:hover,
+.metro__swap:focus-visible {
+  background: rgba(22, 22, 22, 0.05);
 }
 
 .metro__field label {

@@ -23,7 +23,6 @@ const trip = computed(() => {
   if (meters == null) return { missing: true }
   const km = meters / 1000
   return {
-    meters,
     km,
     oldPrice: oldFareAt(km),
     newPrice: newFareAt(km),
@@ -31,7 +30,7 @@ const trip = computed(() => {
 })
 
 const bill = computed(() => {
-  if (!trip.value?.newPrice) return null
+  if (trip.value?.newPrice == null) return null
   const count = rides.value
   const nfc = payAsYouGo(trip.value.newPrice, count)
   return {
@@ -91,6 +90,17 @@ function chooseTo(station) {
   toOpen.value = false
 }
 
+function swapStations() {
+  const text = fromText.value
+  const id = fromId.value
+  fromText.value = toText.value
+  fromId.value = toId.value
+  toText.value = text
+  toId.value = id
+  fromOpen.value = false
+  toOpen.value = false
+}
+
 function onRidesInput(event) {
   const raw = event.target.value
   if (raw === '') return
@@ -99,12 +109,12 @@ function onRidesInput(event) {
   rides.value = Math.min(200, Math.max(1, value))
 }
 
-function money(cents) {
-  return yuanText(Math.round(cents))
+function onRidesBlur(event) {
+  event.target.value = String(rides.value)
 }
 
-function distanceText(meters) {
-  return (meters / 1000).toFixed(2)
+function money(cents) {
+  return yuanText(cents)
 }
 </script>
 
@@ -119,48 +129,65 @@ function distanceText(meters) {
       <h1 class="metro__title">票价对照</h1>
       <p class="metro__lead">选出发站和到达站。右边按每月次数合计。</p>
 
-      <div class="metro__field">
-        <label for="from-station">出发</label>
-        <input
-          id="from-station"
-          v-model="fromText"
-          class="metro__input"
-          type="text"
-          autocomplete="off"
-          placeholder="例如 人民广场"
-          @focus="fromOpen = true"
-          @blur="fromOpen = false"
-        />
-        <ul v-if="fromMatches.length" class="metro__suggest">
-          <li v-for="station in fromMatches" :key="station.id">
-            <button type="button" @pointerdown.prevent="chooseFrom(station)">
-              {{ station.name }}
-              <small>{{ station.lines.join(' ') }}</small>
-            </button>
-          </li>
-        </ul>
-      </div>
+      <div class="metro__route">
+        <div class="metro__fields">
+          <div class="metro__field">
+            <label for="from-station">出发</label>
+            <input
+              id="from-station"
+              v-model="fromText"
+              class="metro__input"
+              type="text"
+              autocomplete="off"
+              placeholder="例如 人民广场"
+              @focus="fromOpen = true"
+              @blur="fromOpen = false"
+            />
+            <ul v-if="fromMatches.length" class="metro__suggest">
+              <li v-for="station in fromMatches" :key="station.id">
+                <button type="button" @pointerdown.prevent="chooseFrom(station)">
+                  {{ station.name }}
+                  <small>{{ station.lines.join(' ') }}</small>
+                </button>
+              </li>
+            </ul>
+          </div>
 
-      <div class="metro__field">
-        <label for="to-station">到达</label>
-        <input
-          id="to-station"
-          v-model="toText"
-          class="metro__input"
-          type="text"
-          autocomplete="off"
-          placeholder="例如 陆家嘴"
-          @focus="toOpen = true"
-          @blur="toOpen = false"
-        />
-        <ul v-if="toMatches.length" class="metro__suggest">
-          <li v-for="station in toMatches" :key="station.id">
-            <button type="button" @pointerdown.prevent="chooseTo(station)">
-              {{ station.name }}
-              <small>{{ station.lines.join(' ') }}</small>
-            </button>
-          </li>
-        </ul>
+          <div class="metro__field">
+            <label for="to-station">到达</label>
+            <input
+              id="to-station"
+              v-model="toText"
+              class="metro__input"
+              type="text"
+              autocomplete="off"
+              placeholder="例如 陆家嘴"
+              @focus="toOpen = true"
+              @blur="toOpen = false"
+            />
+            <ul v-if="toMatches.length" class="metro__suggest">
+              <li v-for="station in toMatches" :key="station.id">
+                <button type="button" @pointerdown.prevent="chooseTo(station)">
+                  {{ station.name }}
+                  <small>{{ station.lines.join(' ') }}</small>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+
+        <button type="button" class="metro__swap" aria-label="互换出发和到达" @click="swapStations">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path
+              d="M8 7v10M8 17l-3-3M8 17l3-3M16 17V7M16 7l-3 3M16 7l3 3"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
       </div>
 
       <div class="metro__count">
@@ -174,6 +201,7 @@ function distanceText(meters) {
           max="200"
           :value="rides"
           @input="onRidesInput"
+          @blur="onRidesBlur"
         />
         <span>次</span>
       </div>
@@ -182,7 +210,7 @@ function distanceText(meters) {
       <p v-else-if="trip?.missing" class="metro__note">这两站之间没有算出通路。</p>
 
       <template v-else-if="trip">
-        <p class="metro__distance">约 {{ distanceText(trip.meters) }} 公里</p>
+        <p class="metro__distance">约 {{ trip.km.toFixed(2) }} 公里</p>
         <ul class="metro__list">
           <li>
             <span>原先 <small>每次 {{ trip.oldPrice }} 元</small></span>

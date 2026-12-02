@@ -14,8 +14,6 @@ for (const [from, to, meters] of network.edges) {
   adjacent[to].push([from, meters])
 }
 
-export { stations }
-
 export function findStation(name) {
   return byName.get(name.trim()) ?? null
 }
