@@ -9527,19 +9527,21 @@ function storeSave(){
   try{localStorage.setItem(STORE,JSON.stringify(save));storageIssue=false;}
   catch{storageIssue=true;}
 }
-// peeeng: every browser gets one gift of gold packs, enough to collect every SSR and UR legend
-const GOLD_GIFT_KEY='peeeng-gold-gift-1';
-function goldGiftPacks(){
+// peeeng: every browser is topped up once with gold packs: at least 10,000 of each,
+// and enough legends packs to collect every SSR and UR legend
+const GOLD_GIFT_KEY='peeeng-gold-gift-2',GOLD_GIFT_MIN=10000;
+function goldFamousGiftPacks(){
   const kind=PACK_KINDS.goldFamous,urChance=kind.famous.urChance;
   const collect=size=>size*(Math.log(size)+.5772);
   const ssr=collect(famousPackPool(kind.famous.regularTiers,null).length)/(1-urChance);
   const ur=collect(famousPackPool([4],null).length)/urChance;
-  return Math.ceil(Math.max(ssr,ur)*1.3);
+  return Math.max(GOLD_GIFT_MIN,Math.ceil(Math.max(ssr,ur)*1.3));
 }
 try{
   if(!localStorage.getItem(GOLD_GIFT_KEY)){
-    save.packs['goldFamous:1']=(save.packs['goldFamous:1']||0)+goldGiftPacks();
-    save.packs['gold:10']=(save.packs['gold:10']||0)+100;
+    const topUp=(key,count)=>{save.packs[key]=Math.max(save.packs[key]||0,count);};
+    topUp('goldFamous:1',goldFamousGiftPacks());
+    topUp('gold:10',GOLD_GIFT_MIN);
     save.currentPack='goldFamous:1';
     storeSave();
     if(!storageIssue)localStorage.setItem(GOLD_GIFT_KEY,'1');
