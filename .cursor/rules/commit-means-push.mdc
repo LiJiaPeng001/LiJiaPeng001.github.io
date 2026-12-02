@@ -1,0 +1,13 @@
+---
+description: 用户说「提交」时，提交后立刻推送到远程
+alwaysApply: true
+---
+
+# 提交即推送
+
+朋哥说「提交」「都提交」「提交吧」时，含义是：把改动做成 git commit，然后立刻 `git push` 到当前分支的远程。
+
+- 仍然只在他明确说提交时才提交，不要主动提交。
+- 提交信息继续用简体中文 Conventional Commits。
+- 推送用普通 `git push`。不要 force push，不要跳过 hooks。
+- 他说「只提交、先别推」时，只做 commit。
