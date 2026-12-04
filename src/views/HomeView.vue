@@ -12,10 +12,6 @@ function goPanorama() {
   router.push('/360')
 }
 
-function goShooter() {
-  router.push('/shoot')
-}
-
 function goRacer() {
   router.push('/race')
 }
@@ -57,9 +53,6 @@ function goCards() {
       <div class="home__cta">
         <button type="button" class="home__btn home__btn--solid" @click="goPanorama">
           逛逛 360° 全景
-        </button>
-        <button type="button" class="home__btn home__btn--ghost" @click="goShooter">
-          玩靶场射击
         </button>
         <button type="button" class="home__btn home__btn--ghost" @click="goRacer">
           玩夜间赛道

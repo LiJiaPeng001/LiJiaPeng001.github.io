@@ -15,11 +15,6 @@ const router = createRouter({
       component: () => import('@/views/panorama/PanoramaView.vue'),
     },
     {
-      path: '/shoot',
-      name: 'shooter',
-      component: () => import('@/views/shooter/ShooterView.vue'),
-    },
-    {
       path: '/race',
       name: 'racer',
       component: () => import('@/views/racer/RacerView.vue'),
