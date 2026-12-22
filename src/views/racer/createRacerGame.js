@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 const LAP_TARGET = 3
 const TRACK_WIDTH = 12
-const TRACK_SAMPLES = 320
+const TRACK_SAMPLES = 900
 const SECTOR_COUNT = 32
 
 const MAX_SPEED = 21
@@ -23,22 +23,31 @@ const SU7_TARGET_LENGTH = 4.9
 /** 车体离地高度（轮毂半径） */
 const CAR_GROUND_Y = 0
 /** 沿赛道搜索最近点的窗口（避免闭环误匹配到远处路段） */
-const TRACK_SEARCH_RADIUS = 72
+const TRACK_SEARCH_RADIUS = 180
 
-/** 大环赛道：无自交、首尾闭合 */
-const TRACK_CTRL = [
-  [0, 58],
-  [40, 72],
-  [82, 52],
-  [95, 8],
-  [75, -35],
-  [38, -68],
-  [0, -72],
-  [-38, -68],
-  [-75, -35],
-  [-95, 8],
-  [-82, 52],
-  [-40, 72],
+/**
+ * 闭合赛道：城市左右弯 → 出海 → 沿海 → 回到城市。
+ * heading 0 朝 +Z，正角度为右转。
+ */
+const TRACK_START = { x: 0, z: -150, heading: 0 }
+const TRACK_SEGMENTS = [
+  { go: 56, zone: 'city' },
+  { turn: -34, r: 42, zone: 'city' },
+  { go: 40, zone: 'city' },
+  { turn: 48, r: 42, zone: 'city' },
+  { go: 40, zone: 'city' },
+  { turn: -48, r: 42, zone: 'city' },
+  { go: 40, zone: 'city' },
+  { turn: 34, r: 42, zone: 'city' },
+  { go: 48, zone: 'city' },
+  { turn: 90, r: 58, zone: 'out' },
+  { go: 301.3, zone: 'out' },
+  { turn: 90, r: 58, zone: 'coast' },
+  { go: 380, zone: 'coast' },
+  { turn: 90, r: 58, zone: 'back' },
+  { go: 240, zone: 'back' },
+  { turn: 90, r: 58, zone: 'city' },
+  { go: 56.6, zone: 'city' },
 ]
 
 /**
@@ -59,7 +68,7 @@ export function createRacerGame(root, options = {}) {
     62,
     window.innerWidth / window.innerHeight,
     0.1,
-    220,
+    1600,
   )
 
   const renderer = new THREE.WebGLRenderer({
@@ -355,8 +364,81 @@ export function createRacerGame(root, options = {}) {
   }
 }
 
+/** 圆弧赛道段，角度在 XZ 平面 */
+class ArcCurve3 extends THREE.Curve {
+  constructor(cx, cz, radius, a0, a1) {
+    super()
+    this.cx = cx
+    this.cz = cz
+    this.radius = radius
+    this.a0 = a0
+    this.a1 = a1
+  }
+
+  getPoint(t, optionalTarget = new THREE.Vector3()) {
+    const a = this.a0 + (this.a1 - this.a0) * t
+    return optionalTarget.set(
+      this.cx + Math.cos(a) * this.radius,
+      0,
+      this.cz + Math.sin(a) * this.radius,
+    )
+  }
+}
+
+function buildTrackCurve() {
+  const path = new THREE.CurvePath()
+  const marks = []
+  let x = TRACK_START.x
+  let z = TRACK_START.z
+  let h = TRACK_START.heading
+  let dist = 0
+
+  for (const cmd of TRACK_SEGMENTS) {
+    if (cmd.go) {
+      const x2 = x + Math.sin(h) * cmd.go
+      const z2 = z + Math.cos(h) * cmd.go
+      path.add(new THREE.LineCurve3(new THREE.Vector3(x, 0, z), new THREE.Vector3(x2, 0, z2)))
+      dist += cmd.go
+      x = x2
+      z = z2
+    } else {
+      const sign = Math.sign(cmd.turn)
+      const delta = (Math.abs(cmd.turn) * Math.PI) / 180
+      const r = cmd.r
+      const cx = x + sign * Math.cos(h) * r
+      const cz = z + sign * -Math.sin(h) * r
+      const a0 = Math.atan2(z - cz, x - cx)
+      h += sign * delta
+      const ex = cx - sign * Math.cos(h) * r
+      const ez = cz - sign * -Math.sin(h) * r
+      let sweep = Math.atan2(ez - cz, ex - cx) - a0
+      while (sweep <= -Math.PI) sweep += Math.PI * 2
+      while (sweep > Math.PI) sweep -= Math.PI * 2
+      if (Math.abs(Math.abs(sweep) - delta) > 0.25) {
+        sweep = sweep > 0 ? sweep - Math.PI * 2 : sweep + Math.PI * 2
+      }
+      path.add(new ArcCurve3(cx, cz, r, a0, a0 + sweep))
+      dist += r * delta
+      x = ex
+      z = ez
+    }
+    marks.push({ zone: cmd.zone, dist })
+  }
+
+  const length = path.getLength()
+  function zoneAt(t) {
+    const d = (((t % 1) + 1) % 1) * length
+    for (const mark of marks) {
+      if (d <= mark.dist + 1e-4) return mark.zone
+    }
+    return 'city'
+  }
+
+  return { curve: path, zoneAt, length }
+}
+
 /** 沿闭合曲线生成连续帧（count 个采样点，首尾无缝衔接） */
-function buildTrackFrames(curve, count) {
+function buildTrackFrames(curve, count, zoneAt) {
   const frames = []
   const up = new THREE.Vector3(0, 1, 0)
   let prevNormal = null
@@ -375,7 +457,7 @@ function buildTrackFrames(curve, count) {
       normal.negate()
     }
     prevNormal = normal.clone()
-    frames.push({ index: i, t, point, tangent, normal })
+    frames.push({ index: i, t, point, tangent, normal, zone: zoneAt(t) })
   }
   return frames
 }
@@ -386,9 +468,9 @@ function frameAt(frames, index) {
 }
 
 function createTrackData() {
-  const pts3 = TRACK_CTRL.map(([x, z]) => new THREE.Vector3(x, 0, z))
-  const curve = new THREE.CatmullRomCurve3(pts3, true, 'centripetal', 0.5)
-  const frames = buildTrackFrames(curve, TRACK_SAMPLES)
+  const { curve, zoneAt } = buildTrackCurve()
+  const frames = buildTrackFrames(curve, TRACK_SAMPLES, zoneAt)
+  const bounds = trackBounds(frames)
 
   function sampleSegment(i, flat, best) {
     const a = frames[i]
@@ -450,18 +532,51 @@ function createTrackData() {
   const startPos = startFrame.point.clone()
   const startYaw = Math.atan2(startFrame.tangent.x, startFrame.tangent.z)
 
-  return { curve, frames, closestTo, startPos, startYaw }
+  return { curve, frames, closestTo, startPos, startYaw, bounds }
+}
+
+function trackBounds(frames) {
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  let cx = 0
+  let cz = 0
+  for (const frame of frames) {
+    minX = Math.min(minX, frame.point.x)
+    maxX = Math.max(maxX, frame.point.x)
+    minZ = Math.min(minZ, frame.point.z)
+    maxZ = Math.max(maxZ, frame.point.z)
+    cx += frame.point.x
+    cz += frame.point.z
+  }
+  return {
+    minX,
+    maxX,
+    minZ,
+    maxZ,
+    cx: cx / frames.length,
+    cz: cz / frames.length,
+  }
+}
+
+function seawardSide(frame, bounds) {
+  const left = frame.point.x + frame.normal.x - bounds.cx
+  const leftZ = frame.point.z + frame.normal.z - bounds.cz
+  const right = frame.point.x - frame.normal.x - bounds.cx
+  const rightZ = frame.point.z - frame.normal.z - bounds.cz
+  return left * left + leftZ * leftZ > right * right + rightZ * rightZ ? 1 : -1
 }
 
 /** 夜空：深蓝背景、雾与星星 */
 function buildNightSky(scene) {
   const night = 0x16244a
   scene.background = new THREE.Color(night)
-  scene.fog = new THREE.Fog(0x1a2d58, 72, 195)
+  scene.fog = new THREE.Fog(0x1a2d58, 110, 520)
 
-  const starCount = 1600
+  const starCount = 1800
   const positions = new Float32Array(starCount * 3)
-  const radius = 172
+  const radius = 1180
   for (let i = 0; i < starCount; i++) {
     const theta = Math.random() * Math.PI * 2
     const phi = Math.acos(1 - Math.random() * 0.82)
@@ -481,6 +596,7 @@ function buildNightSky(scene) {
       transparent: true,
       opacity: 1,
       depthWrite: false,
+      fog: false,
     }),
   )
   stars.frustumCulled = false
@@ -490,7 +606,7 @@ function buildNightSky(scene) {
   for (let i = 0; i < 12; i++) {
     const t = Math.random() * Math.PI * 2
     const p = Math.acos(1 - Math.random() * 0.55)
-    const r = 168
+    const r = 1160
     brightStars[i * 3] = r * Math.sin(p) * Math.cos(t)
     brightStars[i * 3 + 1] = Math.abs(r * Math.cos(p)) + 10
     brightStars[i * 3 + 2] = r * Math.sin(p) * Math.sin(t)
@@ -507,24 +623,26 @@ function buildNightSky(scene) {
         transparent: true,
         opacity: 1,
         depthWrite: false,
+        fog: false,
       }),
     ),
   )
 
-  const moonPos = new THREE.Vector3(58, 82, -52)
+  const moonPos = new THREE.Vector3(620, 128, 40)
   const moon = new THREE.Mesh(
-    new THREE.SphereGeometry(5.8, 36, 36),
-    new THREE.MeshBasicMaterial({ color: 0xfffdf5 }),
+    new THREE.SphereGeometry(14, 36, 36),
+    new THREE.MeshBasicMaterial({ color: 0xfffdf5, fog: false }),
   )
   moon.position.copy(moonPos)
   scene.add(moon)
   const moonGlow = new THREE.Mesh(
-    new THREE.SphereGeometry(9.5, 32, 32),
+    new THREE.SphereGeometry(24, 32, 32),
     new THREE.MeshBasicMaterial({
       color: 0xc8d8ff,
       transparent: true,
       opacity: 0.28,
       depthWrite: false,
+      fog: false,
     }),
   )
   moonGlow.position.copy(moonPos)
@@ -553,7 +671,7 @@ function createPavementTexture() {
   }
   const tex = new THREE.CanvasTexture(canvas)
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
-  tex.repeat.set(18, 18)
+  tex.repeat.set(96, 80)
   tex.colorSpace = THREE.SRGBColorSpace
   return tex
 }
@@ -600,7 +718,7 @@ function createSignTexture(label, bg) {
 
 function buildEnvironment(scene, track) {
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(280, 280),
+    new THREE.PlaneGeometry(1800, 1500),
     new THREE.MeshStandardMaterial({
       map: createPavementTexture(),
       roughness: 0.92,
@@ -608,12 +726,13 @@ function buildEnvironment(scene, track) {
     }),
   )
   ground.rotation.x = -Math.PI / 2
-  ground.position.y = -0.06
+  ground.position.set(track.bounds.cx + 160, -0.06, track.bounds.cz)
   scene.add(ground)
 
   buildRoadMesh(scene, track.frames)
   buildStreetLamps(scene, track.frames)
-  buildCity(scene, track.frames)
+  buildCity(scene, track)
+  buildCoast(scene, track)
   buildCrosswalk(scene, track.frames[0])
 }
 
@@ -753,8 +872,9 @@ function buildStreetLamps(scene, frames) {
   const lampGeo = new THREE.BoxGeometry(0.42, 0.1, 0.22)
   const half = TRACK_WIDTH / 2
 
+  const lampStep = Math.max(8, Math.round(frames.length / 56))
   for (const side of [-1, 1]) {
-    for (let i = 0; i < frames.length; i += 16) {
+    for (let i = 0; i < frames.length; i += lampStep) {
       const f = frames[i]
       const dist = half + 2.6
       const g = new THREE.Group()
@@ -812,7 +932,15 @@ function spotBeside(frame, side, dist) {
   }
 }
 
-function buildCity(scene, frames) {
+function shoreWeight(frame, bounds) {
+  if (frame.zone === 'coast') return 1
+  if (frame.zone !== 'out' && frame.zone !== 'back') return 0
+  return THREE.MathUtils.clamp((frame.point.x - (bounds.maxX - 120)) / 80, 0, 1)
+}
+
+function buildCity(scene, track) {
+  const frames = track.frames
+  const bounds = track.bounds
   const half = TRACK_WIDTH / 2
   const windowTex = createWindowTexture()
   const towerMats = [0xfff1c8, 0xc9d7ff, 0xffe0c2].map(
@@ -851,10 +979,11 @@ function buildCity(scene, frames) {
   const catBody = new THREE.BoxGeometry(0.62, 0.32, 0.28)
   const catHead = new THREE.BoxGeometry(0.26, 0.24, 0.24)
 
+  const scale = frames.length / 320
   const rings = [
-    { step: 5, offset: 0, dist: 18, h0: 6, h1: 26 },
-    { step: 6, offset: 2, dist: 27, h0: 12, h1: 42 },
-    { step: 7, offset: 4, dist: 37, h0: 18, h1: 68 },
+    { step: Math.round(5 * scale), offset: 0, dist: 18, h0: 6, h1: 26 },
+    { step: Math.round(6 * scale), offset: 2, dist: 27, h0: 12, h1: 42 },
+    { step: Math.round(7 * scale), offset: 4, dist: 37, h0: 18, h1: 68 },
   ]
   const footprints = [
     [5.2, 4.8],
@@ -866,6 +995,9 @@ function buildCity(scene, frames) {
     for (let i = offset; i < frames.length; i += step) {
       for (const side of [-1, 1]) {
         const f = frames[i]
+        const shore = shoreWeight(f, bounds)
+        if (shore > 0.15 && side === seawardSide(f, bounds)) continue
+        if (shore > 0.55 && ring > 0) continue
         const wobble = Math.abs(Math.sin(i * 0.73 + side * 1.9 + ring * 2.4))
         const spike = Math.abs(Math.sin(i * 0.19 + side * 0.6 + ring))
         const height = Math.max(6, Math.round((h0 + wobble * (h1 - h0) * 0.72 + spike * (h1 - h0) * 0.38) / 2) * 2)
@@ -879,9 +1011,11 @@ function buildCity(scene, frames) {
     }
   }
 
-  for (let i = 8; i < frames.length; i += 14) {
+  const shopStep = Math.round(14 * scale)
+  for (let i = 8; i < frames.length; i += shopStep) {
     for (const side of [-1, 1]) {
       const f = frames[i]
+      if (shoreWeight(f, bounds) > 0.35) continue
       const kind = (i + (side > 0 ? 3 : 0)) % SHOPS.length
       const spot = spotBeside(f, side, half + 6.4)
       const shop = new THREE.Group()
@@ -903,9 +1037,11 @@ function buildCity(scene, frames) {
     }
   }
 
-  for (let i = 2; i < frames.length; i += 7) {
-    const side = i % 14 === 2 ? 1 : -1
+  const personStep = Math.round(7 * scale)
+  for (let i = 2; i < frames.length; i += personStep) {
+    const side = i % (personStep * 2) === 2 ? 1 : -1
     const f = frames[i]
+    if (shoreWeight(f, bounds) > 0.45 && side === seawardSide(f, bounds)) continue
     const spot = spotBeside(f, side, half + 2.35)
     const person = new THREE.Group()
     const body = new THREE.Mesh(bodyGeo, clothes[i % clothes.length])
@@ -917,10 +1053,10 @@ function buildCity(scene, frames) {
     person.rotation.y = spot.yaw
     scene.add(person)
 
-    if (i % 14 === 2) {
+    if (i % (personStep * 2) === 2) {
       const petSpot = spotBeside(f, side, half + 3.15)
       const pet = new THREE.Group()
-      const isCat = i % 28 === 2
+      const isCat = i % (personStep * 4) === 2
       const torso = new THREE.Mesh(isCat ? catBody : dogBody, isCat ? catMat : dogMat)
       torso.position.set(0, isCat ? 0.32 : 0.4, 0)
       const petHead = new THREE.Mesh(isCat ? catHead : dogHead, isCat ? catMat : dogMat)
@@ -930,6 +1066,348 @@ function buildCity(scene, frames) {
       pet.rotation.y = petSpot.yaw + Math.PI / 2
       scene.add(pet)
     }
+  }
+}
+
+function shoreRuns(frames, bounds) {
+  const runs = []
+  let run = []
+  for (const frame of frames) {
+    if (shoreWeight(frame, bounds) > 0.2) run.push(frame)
+    else if (run.length) {
+      runs.push(run)
+      run = []
+    }
+  }
+  if (run.length) runs.push(run)
+  if (
+    runs.length > 1 &&
+    shoreWeight(frames[0], bounds) > 0.2 &&
+    shoreWeight(frames[frames.length - 1], bounds) > 0.2
+  ) {
+    runs[0] = runs.pop().concat(runs[0])
+  }
+  return runs
+}
+
+function addShoreRibbon(scene, run, bounds, inner, outer, y, material) {
+  if (run.length < 2) return
+  const positions = []
+  const indices = []
+  for (let i = 0; i < run.length; i++) {
+    const frame = run[i]
+    const side = seawardSide(frame, bounds)
+    const near = frame.point.clone().addScaledVector(frame.normal, side * inner)
+    const far = frame.point.clone().addScaledVector(frame.normal, side * outer)
+    near.y = y
+    far.y = y
+    positions.push(near.x, near.y, near.z, far.x, far.y, far.z)
+  }
+  for (let i = 0; i < run.length - 1; i++) {
+    const a = i * 2
+    indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3)
+  }
+  const geo = new THREE.BufferGeometry()
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3))
+  geo.setIndex(indices)
+  geo.computeVertexNormals()
+  scene.add(new THREE.Mesh(geo, material))
+}
+
+function beachSpot(frame, bounds, dist, along = 0) {
+  const side = seawardSide(frame, bounds)
+  return {
+    x: frame.point.x + frame.normal.x * side * dist + frame.tangent.x * along,
+    z: frame.point.z + frame.normal.z * side * dist + frame.tangent.z * along,
+    yaw: Math.atan2(frame.tangent.x, frame.tangent.z),
+    side,
+  }
+}
+
+function buildPalm(scene, x, z, yaw, mats, scale = 1) {
+  const palm = new THREE.Group()
+  const trunk = new THREE.Mesh(mats.trunkGeo, mats.trunk)
+  trunk.position.y = 2.1
+  trunk.rotation.z = 0.08
+  palm.add(trunk)
+  for (let i = 0; i < 7; i++) {
+    const leaf = new THREE.Mesh(mats.leafGeo, mats.leaf)
+    leaf.position.set(0, 4.2, 0.85)
+    leaf.rotation.y = (i / 7) * Math.PI * 2
+    leaf.rotation.x = -0.62
+    palm.add(leaf)
+  }
+  palm.position.set(x, 0, z)
+  palm.rotation.y = yaw
+  palm.scale.setScalar(scale)
+  scene.add(palm)
+}
+
+function buildBeachPerson(scene, x, z, yaw, mats, look) {
+  const person = new THREE.Group()
+  const body = new THREE.Mesh(mats.bodyGeo, look.cloth)
+  body.position.y = look.sit ? 0.72 : 1.15
+  body.scale.y = look.sit ? 0.72 : 1
+  const head = new THREE.Mesh(mats.headGeo, mats.skin)
+  head.position.y = look.sit ? 1.28 : 1.95
+  person.add(body, head)
+  person.position.set(x, 0, z)
+  person.rotation.y = yaw
+  person.scale.setScalar(1.35)
+  scene.add(person)
+}
+
+function buildUmbrella(scene, x, z, yaw, mats, colorMat) {
+  const umbrella = new THREE.Group()
+  const pole = new THREE.Mesh(mats.poleGeo, mats.pole)
+  pole.position.y = 1.15
+  const canopy = new THREE.Mesh(mats.canopyGeo, colorMat)
+  canopy.position.y = 2.28
+  umbrella.add(pole, canopy)
+  umbrella.position.set(x, 0, z)
+  umbrella.rotation.y = yaw
+  umbrella.rotation.z = 0.08
+  scene.add(umbrella)
+}
+
+function buildSwimRing(scene, x, z, y, mats, colorMat) {
+  const ring = new THREE.Mesh(mats.ringGeo, colorMat)
+  ring.rotation.x = Math.PI / 2
+  ring.position.set(x, y, z)
+  scene.add(ring)
+}
+
+function buildBall(scene, x, z, y, geo, mat) {
+  const ball = new THREE.Mesh(geo, mat)
+  ball.position.set(x, y, z)
+  scene.add(ball)
+}
+
+function buildTennisCourt(scene, x, z, yaw, mats) {
+  const court = new THREE.Group()
+  const base = new THREE.Mesh(mats.courtGeo, mats.court)
+  base.rotation.x = -Math.PI / 2
+  base.position.y = 0.03
+  court.add(base)
+  const line = (w, d, px, pz) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, 0.02, d), mats.line)
+    mesh.position.set(px, 0.05, pz)
+    court.add(mesh)
+  }
+  line(6.0, 0.1, 0, 4.9)
+  line(6.0, 0.1, 0, -4.9)
+  line(0.1, 9.8, 2.9, 0)
+  line(0.1, 9.8, -2.9, 0)
+  line(0.08, 9.8, 0, 0)
+  const net = new THREE.Mesh(mats.netGeo, mats.net)
+  net.position.y = 0.55
+  court.add(net)
+  const postL = new THREE.Mesh(mats.postGeo, mats.pole)
+  postL.position.set(-3.15, 0.55, 0)
+  const postR = postL.clone()
+  postR.position.x = 3.15
+  court.add(postL, postR)
+  court.position.set(x, 0, z)
+  court.rotation.y = yaw
+  scene.add(court)
+}
+
+function buildSoccerGoal(scene, x, z, yaw, mats) {
+  const goal = new THREE.Group()
+  const bar = new THREE.Mesh(mats.goalBarGeo, mats.goal)
+  bar.position.y = 1.7
+  const left = new THREE.Mesh(mats.goalPostGeo, mats.goal)
+  left.position.set(-1.5, 0.85, 0)
+  const right = left.clone()
+  right.position.x = 1.5
+  goal.add(bar, left, right)
+  goal.position.set(x, 0, z)
+  goal.rotation.y = yaw
+  scene.add(goal)
+}
+
+function createSoccerTexture() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 64
+  canvas.height = 64
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = '#f4f4f4'
+  ctx.fillRect(0, 0, 64, 64)
+  ctx.fillStyle = '#1a1a1a'
+  ctx.beginPath()
+  ctx.arc(32, 32, 10, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(12, 18, 7, 0, Math.PI * 2)
+  ctx.arc(52, 20, 7, 0, Math.PI * 2)
+  ctx.arc(18, 50, 7, 0, Math.PI * 2)
+  ctx.arc(48, 48, 7, 0, Math.PI * 2)
+  ctx.fill()
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  return tex
+}
+
+function buildCoast(scene, track) {
+  const { frames, bounds } = track
+  const half = TRACK_WIDTH / 2
+  const sand = new THREE.MeshBasicMaterial({ color: 0xcbb892, side: THREE.DoubleSide })
+  const shallow = new THREE.MeshBasicMaterial({ color: 0x1a5f86, side: THREE.DoubleSide })
+  const deep = new THREE.MeshBasicMaterial({ color: 0x0b3a5c, side: THREE.DoubleSide })
+
+  for (const run of shoreRuns(frames, bounds)) {
+    addShoreRibbon(scene, run, bounds, half + 3.5, half + 26, 0.01, sand)
+    addShoreRibbon(scene, run, bounds, half + 26, half + 46, -0.01, shallow)
+    addShoreRibbon(scene, run, bounds, half + 46, half + 210, -0.03, deep)
+  }
+
+  const ocean = new THREE.Mesh(
+    new THREE.PlaneGeometry(820, 980),
+    new THREE.MeshBasicMaterial({ color: 0x0a3454 }),
+  )
+  ocean.rotation.x = -Math.PI / 2
+  ocean.position.set(bounds.maxX + 458, -0.05, bounds.cz)
+  scene.add(ocean)
+
+  const palmMats = {
+    trunk: new THREE.MeshStandardMaterial({ color: 0x7a5632, roughness: 0.86 }),
+    leaf: new THREE.MeshStandardMaterial({ color: 0x3d8a48, roughness: 0.7 }),
+    trunkGeo: new THREE.CylinderGeometry(0.16, 0.26, 4.2, 6),
+    leafGeo: new THREE.BoxGeometry(0.34, 0.07, 2.6),
+  }
+  const personMats = {
+    bodyGeo: new THREE.CapsuleGeometry(0.26, 0.78, 2, 6),
+    headGeo: new THREE.SphereGeometry(0.23, 8, 6),
+    skin: new THREE.MeshStandardMaterial({ color: 0xe0b090, roughness: 0.7 }),
+  }
+  const swimClothes = [0xff6b6b, 0xffd166, 0x4ecdc4, 0xf7f1e3, 0x5b8def, 0xff8fab, 0x7bd389].map(
+    (color) => new THREE.MeshStandardMaterial({ color, roughness: 0.75 }),
+  )
+  const umbrellaMats = [0xff5a5a, 0xffd166, 0x4dabf7, 0xff8fab, 0xffffff, 0x51cf66].map(
+    (color) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
+  )
+  const ringMats = [0xff6b6b, 0xffd43b, 0x4dabf7, 0xff8fab, 0xffffff].map(
+    (color) => new THREE.MeshBasicMaterial({ color }),
+  )
+  const propMats = {
+    pole: new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5 }),
+    poleGeo: new THREE.CylinderGeometry(0.04, 0.05, 2.3, 6),
+    canopyGeo: new THREE.ConeGeometry(1.85, 0.7, 10),
+    ringGeo: new THREE.TorusGeometry(0.62, 0.18, 8, 16),
+    courtGeo: new THREE.PlaneGeometry(6.2, 10.2),
+    court: new THREE.MeshBasicMaterial({ color: 0x3d9a58 }),
+    line: new THREE.MeshBasicMaterial({ color: 0xf4f7fb }),
+    net: new THREE.MeshBasicMaterial({ color: 0xdfe7ef, transparent: true, opacity: 0.72 }),
+    netGeo: new THREE.BoxGeometry(6.1, 0.95, 0.05),
+    postGeo: new THREE.CylinderGeometry(0.05, 0.05, 1.1, 6),
+    goal: new THREE.MeshBasicMaterial({ color: 0xf5f7fa }),
+    goalBarGeo: new THREE.BoxGeometry(3.1, 0.08, 0.08),
+    goalPostGeo: new THREE.BoxGeometry(0.08, 1.7, 0.08),
+    soccerGeo: new THREE.SphereGeometry(0.38, 10, 8),
+    soccer: new THREE.MeshBasicMaterial({ map: createSoccerTexture() }),
+    tennisGeo: new THREE.SphereGeometry(0.2, 8, 6),
+    tennis: new THREE.MeshBasicMaterial({ color: 0xd6f25c }),
+    towelGeo: new THREE.PlaneGeometry(1.5, 0.7),
+  }
+  const towelMats = [0xff6b6b, 0x4dabf7, 0xffd166, 0xffffff].map(
+    (color) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
+  )
+
+  const palmStep = Math.max(5, Math.round(frames.length / 140))
+  for (let i = 0; i < frames.length; i += palmStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.4) continue
+    const near = beachSpot(frame, bounds, half + 8.5, (i % 3) * 0.4)
+    const far = beachSpot(frame, bounds, half + 18.5, ((i + 2) % 4) * 0.5)
+    buildPalm(scene, near.x, near.z, near.yaw + i * 0.2, palmMats, 0.92 + (i % 4) * 0.06)
+    if (i % (palmStep * 2) === 0) {
+      buildPalm(scene, far.x, far.z, far.yaw - 0.4, palmMats, 1.05)
+    }
+  }
+
+  const personStep = Math.max(3, Math.round(frames.length / 200))
+  for (let i = 1; i < frames.length; i += personStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.42) continue
+    const dist = half + 7.2 + (i % 5) * 2.1
+    const spot = beachSpot(frame, bounds, dist, ((i % 3) - 1) * 0.8)
+    buildBeachPerson(scene, spot.x, spot.z, spot.yaw + (i % 2 === 0 ? 0.6 : -0.8), personMats, {
+      cloth: swimClothes[i % swimClothes.length],
+      sit: i % 3 === 0,
+    })
+    if (i % (personStep * 2) === 1) {
+      const buddy = beachSpot(frame, bounds, dist + 1.3, 1.1)
+      buildBeachPerson(scene, buddy.x, buddy.z, buddy.yaw + 1.2, personMats, {
+        cloth: swimClothes[(i + 3) % swimClothes.length],
+        sit: false,
+      })
+    }
+  }
+
+  const umbrellaStep = Math.max(5, Math.round(frames.length / 120))
+  for (let i = 3; i < frames.length; i += umbrellaStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.48) continue
+    const spot = beachSpot(frame, bounds, half + 11 + (i % 3) * 2.4, 0.4)
+    buildUmbrella(scene, spot.x, spot.z, spot.yaw, propMats, umbrellaMats[i % umbrellaMats.length])
+    const towel = new THREE.Mesh(propMats.towelGeo, towelMats[i % towelMats.length])
+    towel.rotation.x = -Math.PI / 2
+    towel.rotation.z = spot.yaw
+    towel.position.set(spot.x + frame.tangent.x * 1.3, 0.04, spot.z + frame.tangent.z * 1.3)
+    scene.add(towel)
+  }
+
+  const ringStep = Math.max(6, Math.round(frames.length / 100))
+  for (let i = 2; i < frames.length; i += ringStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.5) continue
+    const onSand = beachSpot(frame, bounds, half + 16 + (i % 3), 0.6)
+    buildSwimRing(scene, onSand.x, onSand.z, 0.16, propMats, ringMats[i % ringMats.length])
+    if (i % (ringStep * 2) === 2) {
+      const inWater = beachSpot(frame, bounds, half + 30 + (i % 4), -0.8)
+      buildSwimRing(scene, inWater.x, inWater.z, 0.12, propMats, ringMats[(i + 2) % ringMats.length])
+    }
+  }
+
+  const tennisStep = Math.max(24, Math.round(frames.length / 14))
+  for (let i = 12; i < frames.length; i += tennisStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.85) continue
+    const spot = beachSpot(frame, bounds, half + 13.8)
+    buildTennisCourt(scene, spot.x, spot.z, spot.yaw, propMats)
+    const ballA = beachSpot(frame, bounds, half + 12.2, 2.4)
+    const ballB = beachSpot(frame, bounds, half + 16.8, -2.1)
+    buildBall(scene, ballA.x, ballA.z, 0.14, propMats.tennisGeo, propMats.tennis)
+    buildBall(scene, ballB.x, ballB.z, 0.14, propMats.tennisGeo, propMats.tennis)
+    const p1 = beachSpot(frame, bounds, half + 11.2, 3.2)
+    const p2 = beachSpot(frame, bounds, half + 17.6, -3.1)
+    buildBeachPerson(scene, p1.x, p1.z, p1.yaw, personMats, {
+      cloth: swimClothes[i % swimClothes.length],
+      sit: false,
+    })
+    buildBeachPerson(scene, p2.x, p2.z, p2.yaw + Math.PI, personMats, {
+      cloth: swimClothes[(i + 2) % swimClothes.length],
+      sit: false,
+    })
+  }
+
+  const soccerStep = Math.max(16, Math.round(frames.length / 28))
+  for (let i = 8; i < frames.length; i += soccerStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.8) continue
+    const ball = beachSpot(frame, bounds, half + 10.8, 1.6)
+    buildBall(scene, ball.x, ball.z, 0.4, propMats.soccerGeo, propMats.soccer)
+    const ballB = beachSpot(frame, bounds, half + 15.2, -1.4)
+    buildBall(scene, ballB.x, ballB.z, 0.4, propMats.soccerGeo, propMats.soccer)
+    if (i % (soccerStep * 2) === 8) {
+      const goal = beachSpot(frame, bounds, half + 19.2, 0)
+      buildSoccerGoal(scene, goal.x, goal.z, goal.yaw + Math.PI / 2, propMats)
+    }
+    const kicker = beachSpot(frame, bounds, half + 12.2, 0.4)
+    buildBeachPerson(scene, kicker.x, kicker.z, kicker.yaw + 0.4, personMats, {
+      cloth: swimClothes[(i + 1) % swimClothes.length],
+      sit: false,
+    })
   }
 }
 

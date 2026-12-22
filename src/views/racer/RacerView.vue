@@ -104,8 +104,8 @@ function bindPad(key) {
 
     <div class="gate" :class="{ hide: started }">
       <div class="gate-card">
-        <div class="gate-title">城市公路</div>
-        <p class="gate-desc">夜间城市公路：车道线、人行道和路灯。开小米 SU7 Max 跑完 3 圈。</p>
+        <div class="gate-title">城市到海边</div>
+        <p class="gate-desc">夜间环线：先在城里左右弯，再开到海边看沙滩和海，最后回到城市。开小米 SU7 Max 跑完 3 圈。</p>
         <div class="gate-controls">
           <div>桌面：W/↑ 加速，S/↓ 刹车，A/D 转向</div>
           <div>手机：左侧转向，右侧油门 / 刹车</div>
