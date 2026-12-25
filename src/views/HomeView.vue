@@ -55,7 +55,7 @@ function goCards() {
           逛逛 360° 全景
         </button>
         <button type="button" class="home__btn home__btn--ghost" @click="goRacer">
-          玩夜间赛道
+          玩白天赛道
         </button>
         <button type="button" class="home__btn home__btn--ghost" @click="goMetro">
           算地铁涨价

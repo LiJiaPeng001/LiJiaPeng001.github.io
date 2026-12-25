@@ -62,13 +62,23 @@ export function createRacerGame(root, options = {}) {
   const { startPos, startYaw } = track
 
   const scene = new THREE.Scene()
-  const moonPos = buildNightSky(scene)
+  const sunPos = buildDaySky(scene)
 
   const camera = new THREE.PerspectiveCamera(
     62,
     window.innerWidth / window.innerHeight,
     0.1,
     1600,
+  )
+  camera.position.set(
+    startPos.x - Math.sin(startYaw) * 11,
+    4.2,
+    startPos.z - Math.cos(startYaw) * 11,
+  )
+  camera.lookAt(
+    startPos.x + Math.sin(startYaw) * 16,
+    startPos.y + 2.6,
+    startPos.z + Math.cos(startYaw) * 16,
   )
 
   const renderer = new THREE.WebGLRenderer({
@@ -81,13 +91,13 @@ export function createRacerGame(root, options = {}) {
   renderer.domElement.style.touchAction = 'none'
   renderer.domElement.tabIndex = -1
 
-  scene.add(new THREE.HemisphereLight(0x4a62a8, 0x1a1c24, 0.72))
-  scene.add(new THREE.AmbientLight(0x3a4a78, 0.42))
-  const moonLight = new THREE.DirectionalLight(0xe8eeff, 1.35)
-  moonLight.position.copy(moonPos)
-  scene.add(moonLight)
-  const fillLight = new THREE.DirectionalLight(0x5a6a98, 0.38)
-  fillLight.position.set(-35, 28, 55)
+  scene.add(new THREE.HemisphereLight(0xb9dcff, 0x8aa06a, 0.95))
+  scene.add(new THREE.AmbientLight(0xfff4dc, 0.38))
+  const sunLight = new THREE.DirectionalLight(0xfff1c8, 1.55)
+  sunLight.position.copy(sunPos)
+  scene.add(sunLight)
+  const fillLight = new THREE.DirectionalLight(0xc5dcff, 0.42)
+  fillLight.position.set(-40, 36, 50)
   scene.add(fillLight)
 
   buildEnvironment(scene, track)
@@ -304,7 +314,11 @@ export function createRacerGame(root, options = {}) {
       .add(back.multiplyScalar(11))
       .add(new THREE.Vector3(0, 4.2, 0))
     camera.position.lerp(desired, 1 - Math.exp(-7 * dt))
-    camera.lookAt(car.position.x, car.position.y + 1.15, car.position.z)
+    camera.lookAt(
+      car.position.x + Math.sin(yaw) * 16,
+      car.position.y + 2.6,
+      car.position.z + Math.cos(yaw) * 16,
+    )
   }
 
   function onKeyDown(e) {
@@ -568,87 +582,73 @@ function seawardSide(frame, bounds) {
   return left * left + leftZ * leftZ > right * right + rightZ * rightZ ? 1 : -1
 }
 
-/** 夜空：深蓝背景、雾与星星 */
-function buildNightSky(scene) {
-  const night = 0x16244a
-  scene.background = new THREE.Color(night)
-  scene.fog = new THREE.Fog(0x1a2d58, 110, 520)
+/** 白天：蓝天、白云和太阳 */
+function buildDaySky(scene) {
+  const sky = 0x7ec4f2
+  scene.background = new THREE.Color(sky)
+  scene.fog = new THREE.Fog(0xb7daf4, 160, 680)
 
-  const starCount = 1800
-  const positions = new Float32Array(starCount * 3)
-  const radius = 1180
-  for (let i = 0; i < starCount; i++) {
-    const theta = Math.random() * Math.PI * 2
-    const phi = Math.acos(1 - Math.random() * 0.82)
-    const r = radius * (0.94 + Math.random() * 0.06)
-    positions[i * 3] = r * Math.sin(phi) * Math.cos(theta)
-    positions[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 6
-    positions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta)
-  }
-  const starGeo = new THREE.BufferGeometry()
-  starGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3))
-  const stars = new THREE.Points(
-    starGeo,
-    new THREE.PointsMaterial({
-      color: 0xffffff,
-      size: 1.05,
-      sizeAttenuation: true,
-      transparent: true,
-      opacity: 1,
-      depthWrite: false,
-      fog: false,
-    }),
+  const sunPos = new THREE.Vector3(6, 56, -34)
+  const sun = new THREE.Mesh(
+    new THREE.SphereGeometry(9, 32, 32),
+    new THREE.MeshBasicMaterial({ color: 0xffd84a, fog: false }),
   )
-  stars.frustumCulled = false
-  scene.add(stars)
-
-  const brightStars = new Float32Array(12 * 3)
-  for (let i = 0; i < 12; i++) {
-    const t = Math.random() * Math.PI * 2
-    const p = Math.acos(1 - Math.random() * 0.55)
-    const r = 1160
-    brightStars[i * 3] = r * Math.sin(p) * Math.cos(t)
-    brightStars[i * 3 + 1] = Math.abs(r * Math.cos(p)) + 10
-    brightStars[i * 3 + 2] = r * Math.sin(p) * Math.sin(t)
-  }
-  const brightGeo = new THREE.BufferGeometry()
-  brightGeo.setAttribute('position', new THREE.BufferAttribute(brightStars, 3))
-  scene.add(
-    new THREE.Points(
-      brightGeo,
-      new THREE.PointsMaterial({
-        color: 0xffffff,
-        size: 2.05,
-        sizeAttenuation: true,
-        transparent: true,
-        opacity: 1,
-        depthWrite: false,
-        fog: false,
-      }),
-    ),
-  )
-
-  const moonPos = new THREE.Vector3(620, 128, 40)
-  const moon = new THREE.Mesh(
-    new THREE.SphereGeometry(14, 36, 36),
-    new THREE.MeshBasicMaterial({ color: 0xfffdf5, fog: false }),
-  )
-  moon.position.copy(moonPos)
-  scene.add(moon)
-  const moonGlow = new THREE.Mesh(
-    new THREE.SphereGeometry(24, 32, 32),
+  sun.position.copy(sunPos)
+  scene.add(sun)
+  const sunGlow = new THREE.Mesh(
+    new THREE.SphereGeometry(13, 28, 28),
     new THREE.MeshBasicMaterial({
-      color: 0xc8d8ff,
+      color: 0xffe7a0,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.34,
       depthWrite: false,
       fog: false,
     }),
   )
-  moonGlow.position.copy(moonPos)
-  scene.add(moonGlow)
+  sunGlow.position.copy(sunPos)
+  scene.add(sunGlow)
 
-  return moonPos
+  const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, fog: false })
+  const puffGeo = new THREE.SphereGeometry(1, 12, 10)
+  const clouds = [
+    [-32, 54, -6, 5],
+    [34, 56, 10, 5.5],
+    [-12, 58, 44, 5],
+    [86, 66, 92, 8],
+    [-82, 68, 28, 8],
+    [30, 70, -56, 7],
+    [136, 66, 198, 9],
+    [214, 68, 154, 8],
+    [304, 66, 72, 8],
+    [348, 68, -28, 9],
+    [318, 66, -148, 8],
+    [216, 68, -228, 8],
+    [86, 66, -236, 8],
+    [-46, 68, -206, 8],
+    [-96, 66, -76, 8],
+    [164, 70, 28, 7],
+  ]
+  for (const [x, y, z, scale] of clouds) {
+    const cloud = new THREE.Group()
+    const puffs = [
+      [0, 0, 0, 1],
+      [1.15, 0.08, 0.15, 0.78],
+      [-1.05, 0.04, -0.12, 0.72],
+      [0.25, 0.38, 0.08, 0.66],
+      [-0.35, 0.28, 0.22, 0.58],
+    ]
+    for (const [px, py, pz, s] of puffs) {
+      const puff = new THREE.Mesh(puffGeo, cloudMat)
+      puff.position.set(px, py, pz)
+      puff.scale.setScalar(s)
+      cloud.add(puff)
+    }
+    cloud.position.set(x, y, z)
+    cloud.scale.setScalar(scale)
+    scene.add(cloud)
+  }
+
+  return sunPos
 }
 
 function createPavementTexture() {
@@ -681,7 +681,7 @@ function createWindowTexture() {
   canvas.width = 128
   canvas.height = 256
   const ctx = canvas.getContext('2d')
-  ctx.fillStyle = '#1a2230'
+  ctx.fillStyle = '#d5dde6'
   ctx.fillRect(0, 0, 128, 256)
   const cols = 4
   const rows = 10
@@ -689,8 +689,7 @@ function createWindowTexture() {
   const ch = 256 / rows
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
-      const lit = Math.random() > 0.42
-      ctx.fillStyle = lit ? (Math.random() > 0.5 ? '#f2d48a' : '#9ec4ff') : '#0c121c'
+      ctx.fillStyle = Math.random() > 0.35 ? '#7fa0bc' : '#5d7f9c'
       ctx.fillRect(x * cw + 6, y * ch + 6, cw - 12, ch - 14)
     }
   }
@@ -866,7 +865,7 @@ function layDashes(scene, frames, offset, width, dashLen, gapLen, material) {
 
 function buildStreetLamps(scene, frames) {
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x2a3038, metalness: 0.55, roughness: 0.42 })
-  const glowMat = new THREE.MeshBasicMaterial({ color: 0xffe3a8 })
+  const glowMat = new THREE.MeshBasicMaterial({ color: 0xd5dbe3 })
   const poleGeo = new THREE.CylinderGeometry(0.07, 0.09, 4.4, 6)
   const armGeo = new THREE.BoxGeometry(1.15, 0.07, 0.07)
   const lampGeo = new THREE.BoxGeometry(0.42, 0.1, 0.22)
@@ -922,6 +921,10 @@ const SHOPS = [
   ['奶茶', '#c4783a'],
   ['面包店', '#a86a38'],
   ['理发', '#3a3a48'],
+  ['水果', '#d4782a'],
+  ['超市', '#2f6f4e'],
+  ['烧烤', '#8a3a2a'],
+  ['甜品', '#c45a7a'],
 ]
 
 function spotBeside(frame, side, dist) {
@@ -943,15 +946,13 @@ function buildCity(scene, track) {
   const bounds = track.bounds
   const half = TRACK_WIDTH / 2
   const windowTex = createWindowTexture()
-  const towerMats = [0xfff1c8, 0xc9d7ff, 0xffe0c2].map(
-    (emissive) =>
+  const towerMats = [0xf4f7fb, 0xe7eef6, 0xf7f1e6].map(
+    (color) =>
       new THREE.MeshStandardMaterial({
+        color,
         map: windowTex,
-        emissive,
-        emissiveMap: windowTex,
-        emissiveIntensity: 0.5,
-        roughness: 0.62,
-        metalness: 0.18,
+        roughness: 0.68,
+        metalness: 0.08,
       }),
   )
   const towerGeo = new Map()
@@ -979,45 +980,46 @@ function buildCity(scene, track) {
   const catBody = new THREE.BoxGeometry(0.62, 0.32, 0.28)
   const catHead = new THREE.BoxGeometry(0.26, 0.24, 0.24)
 
-  const scale = frames.length / 320
   const rings = [
-    { step: Math.round(5 * scale), offset: 0, dist: 18, h0: 6, h1: 26 },
-    { step: Math.round(6 * scale), offset: 2, dist: 27, h0: 12, h1: 42 },
-    { step: Math.round(7 * scale), offset: 4, dist: 37, h0: 18, h1: 68 },
-  ]
-  const footprints = [
-    [5.2, 4.8],
-    [6.6, 5.8],
-    [8.4, 7.2],
+    { dist: 16.5, along: 6.6, depth: 5.8, h0: 8, h1: 26, step: 16.4 },
+    { dist: 25.0, along: 7.8, depth: 6.6, h0: 14, h1: 40, step: 11.2 },
+    { dist: 34.2, along: 8.6, depth: 7.2, h0: 18, h1: 56, step: 12.4 },
+    { dist: 44.0, along: 9.4, depth: 8.0, h0: 24, h1: 72, step: 13.6 },
   ]
   for (let ring = 0; ring < rings.length; ring++) {
-    const { step, offset, dist, h0, h1 } = rings[ring]
-    for (let i = offset; i < frames.length; i += step) {
-      for (const side of [-1, 1]) {
+    const { dist, along, depth, h0, h1, step } = rings[ring]
+    for (const side of [-1, 1]) {
+      let traveled = 0
+      let nextAt = ring === 0 ? 0 : rings[0].step * 0.5 + ring * 0.6
+      for (let i = 0; i < frames.length; i++) {
         const f = frames[i]
         const shore = shoreWeight(f, bounds)
-        if (shore > 0.15 && side === seawardSide(f, bounds)) continue
-        if (shore > 0.55 && ring > 0) continue
-        const wobble = Math.abs(Math.sin(i * 0.73 + side * 1.9 + ring * 2.4))
-        const spike = Math.abs(Math.sin(i * 0.19 + side * 0.6 + ring))
-        const height = Math.max(6, Math.round((h0 + wobble * (h1 - h0) * 0.72 + spike * (h1 - h0) * 0.38) / 2) * 2)
-        const [bw, bd] = footprints[(i + ring + (side > 0 ? 1 : 0)) % footprints.length]
-        const spot = spotBeside(f, side, dist + (i % 3) * 0.8)
-        const tower = new THREE.Mesh(towerBox(bw, height, bd), towerMats[(i + ring) % towerMats.length])
-        tower.position.set(spot.x, height / 2, spot.z)
-        tower.rotation.y = spot.yaw
-        scene.add(tower)
+        const skip = (shore > 0.15 && side === seawardSide(f, bounds)) || (shore > 0.55 && ring > 0)
+        if (!skip && traveled + 0.01 >= nextAt) {
+          const wobble = Math.abs(Math.sin(i * 0.73 + side * 1.9 + ring * 2.4))
+          const spike = Math.abs(Math.sin(i * 0.19 + side * 0.6 + ring))
+          const height = Math.max(8, Math.round((h0 + wobble * (h1 - h0) * 0.72 + spike * (h1 - h0) * 0.38) / 2) * 2)
+          const spot = spotBeside(f, side, dist)
+          const tower = new THREE.Mesh(towerBox(along, height, depth), towerMats[(i + ring) % towerMats.length])
+          tower.position.set(spot.x, height / 2, spot.z)
+          tower.rotation.y = spot.yaw
+          scene.add(tower)
+          nextAt += step
+        }
+        const next = frames[(i + 1) % frames.length]
+        traveled += f.point.distanceTo(next.point)
       }
     }
   }
 
-  const shopStep = Math.round(14 * scale)
-  for (let i = 8; i < frames.length; i += shopStep) {
+  const scale = frames.length / 320
+  const shopStep = Math.max(8, Math.round(5.5 * scale))
+  for (let i = 6; i < frames.length; i += shopStep) {
     for (const side of [-1, 1]) {
       const f = frames[i]
       if (shoreWeight(f, bounds) > 0.35) continue
       const kind = (i + (side > 0 ? 3 : 0)) % SHOPS.length
-      const spot = spotBeside(f, side, half + 6.4)
+      const spot = spotBeside(f, side, half + 6.2)
       const shop = new THREE.Group()
       const body = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.1, 3.2), shopMats[kind])
       body.position.y = 1.55
@@ -1252,8 +1254,8 @@ function buildCoast(scene, track) {
   const { frames, bounds } = track
   const half = TRACK_WIDTH / 2
   const sand = new THREE.MeshBasicMaterial({ color: 0xcbb892, side: THREE.DoubleSide })
-  const shallow = new THREE.MeshBasicMaterial({ color: 0x1a5f86, side: THREE.DoubleSide })
-  const deep = new THREE.MeshBasicMaterial({ color: 0x0b3a5c, side: THREE.DoubleSide })
+  const shallow = new THREE.MeshBasicMaterial({ color: 0x3eafd0, side: THREE.DoubleSide })
+  const deep = new THREE.MeshBasicMaterial({ color: 0x1d86b5, side: THREE.DoubleSide })
 
   for (const run of shoreRuns(frames, bounds)) {
     addShoreRibbon(scene, run, bounds, half + 3.5, half + 26, 0.01, sand)
@@ -1263,7 +1265,7 @@ function buildCoast(scene, track) {
 
   const ocean = new THREE.Mesh(
     new THREE.PlaneGeometry(820, 980),
-    new THREE.MeshBasicMaterial({ color: 0x0a3454 }),
+    new THREE.MeshBasicMaterial({ color: 0x1878a8 }),
   )
   ocean.rotation.x = -Math.PI / 2
   ocean.position.set(bounds.maxX + 458, -0.05, bounds.cz)
