@@ -10,6 +10,8 @@ const speed = ref(0)
 const lap = ref(1)
 const laps = ref(3)
 const time = ref(0)
+const nitro = ref(100)
+const boosting = ref(false)
 const isTouch = ref(false)
 
 /** @type {null | { start: Function, setTouch: Function, dispose: Function }} */
@@ -23,6 +25,8 @@ onMounted(() => {
       lap.value = state.lap
       laps.value = state.laps
       time.value = state.time
+      nitro.value = state.nitro ?? 100
+      boosting.value = !!state.boosting
       over.value = state.over
       won.value = state.won
     },
@@ -89,7 +93,14 @@ function bindPad(key) {
       </div>
     </div>
 
-    <div class="hint" :class="{ show: started && !over }">WASD / 方向键 · 油门刹车转向</div>
+    <div class="nitro" :class="{ show: started && !over, on: boosting }">
+      <span>喷气</span>
+      <div class="nitro-bar">
+        <i :style="{ width: `${nitro}%` }"></i>
+      </div>
+    </div>
+
+    <div class="hint" :class="{ show: started && !over }">WASD / 方向键 · Shift 喷气加速</div>
 
     <div class="controls" :class="{ show: started && !over && isTouch }">
       <div class="pad pad--steer">
@@ -97,6 +108,7 @@ function bindPad(key) {
         <button type="button" class="pad-btn" v-bind="bindPad('right')">→</button>
       </div>
       <div class="pad pad--drive">
+        <button type="button" class="pad-btn pad-btn--boost" v-bind="bindPad('boost')">喷</button>
         <button type="button" class="pad-btn" v-bind="bindPad('up')">▲</button>
         <button type="button" class="pad-btn" v-bind="bindPad('down')">▼</button>
       </div>
@@ -107,8 +119,8 @@ function bindPad(key) {
         <div class="gate-title">城市到海边</div>
         <p class="gate-desc">白天环线：先在城里左右弯，再开到海边看沙滩和海，最后回到城市。开小米 SU7 Max 跑完 3 圈。</p>
         <div class="gate-controls">
-          <div>桌面：W/↑ 加速，S/↓ 刹车，A/D 转向</div>
-          <div>手机：左侧转向，右侧油门 / 刹车</div>
+          <div>桌面：W/↑ 加速，S/↓ 刹车，A/D 转向，Shift 喷气</div>
+          <div>手机：左侧转向，右侧油门 / 刹车 / 喷气</div>
         </div>
         <button type="button" class="gate-btn" @click="startGame">开始比赛</button>
       </div>

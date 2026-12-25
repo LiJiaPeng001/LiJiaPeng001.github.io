@@ -165,6 +165,57 @@
   color: var(--accent);
 }
 
+.racer-page .nitro {
+  position: absolute;
+  top: max(62px, calc(46px + env(safe-area-inset-top)));
+  left: 50%;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(8, 12, 18, 0.55);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s ease, border-color 0.2s ease;
+}
+
+.racer-page .nitro.show {
+  opacity: 1;
+}
+
+.racer-page .nitro.on {
+  border-color: rgba(127, 231, 255, 0.7);
+  color: #d8f7ff;
+}
+
+.racer-page .nitro-bar {
+  width: 92px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.racer-page .nitro-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #4ecdc4, #7fe7ff);
+}
+
+.racer-page .nitro.on .nitro-bar i {
+  background: linear-gradient(90deg, #7fe7ff, #fff4c8);
+}
+
 .racer-page .controls {
   position: absolute;
   inset: 0;
@@ -194,7 +245,12 @@
 .racer-page .pad--drive {
   right: max(16px, env(safe-area-inset-right));
   bottom: max(24px, calc(14px + env(safe-area-inset-bottom)));
-  grid-template-rows: 1fr 1fr;
+  grid-template-rows: 1fr 1fr 1fr;
+}
+
+.racer-page .pad-btn--boost {
+  background: rgba(127, 231, 255, 0.22);
+  font-size: 16px;
 }
 
 .racer-page .pad-btn {

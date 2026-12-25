@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { loadPropLibrary, pickProp, placeProp } from './propModels.js'
 
 const LAP_TARGET = 3
 const TRACK_WIDTH = 12
@@ -10,7 +11,15 @@ const MAX_SPEED = 21
 const ACCEL = 16
 const BRAKE = 26
 const DRAG = 8
-const STEER_RATE = 2.7
+const STEER_RATE = 1.58
+const STEER_RESPONSE = 6.4
+const STEER_RETURN = 9.2
+const BOOST_ACCEL = 24
+const BOOST_MAX_SPEED = 33
+const NITRO_DRAIN = 0.36
+const NITRO_RECHARGE = 0.18
+const BASE_FOV = 62
+const BOOST_FOV = 72
 /** 车体半宽（SU7 实车约 1.97m），用于路缘碰撞留白 */
 const CAR_HALF_WIDTH = 0.98
 /**
@@ -19,6 +28,7 @@ const CAR_HALF_WIDTH = 0.98
  * https://sketchfab.com/3d-models/2024-xiaomi-su7-max-db30dd1e254243b4ba002c6ce65df052
  */
 const SU7_MODEL_URL = `${import.meta.env.BASE_URL}models/su7.glb`
+/** 场景楼宇、店铺、人物和道具使用 Kenney CC0 模型 https://kenney.nl */
 const SU7_TARGET_LENGTH = 4.9
 /** 车体离地高度（轮毂半径） */
 const CAR_GROUND_Y = 0
@@ -65,7 +75,7 @@ export function createRacerGame(root, options = {}) {
   const sunPos = buildDaySky(scene)
 
   const camera = new THREE.PerspectiveCamera(
-    62,
+    BASE_FOV,
     window.innerWidth / window.innerHeight,
     0.1,
     1600,
@@ -101,18 +111,27 @@ export function createRacerGame(root, options = {}) {
   scene.add(fillLight)
 
   buildEnvironment(scene, track)
+  const propsRoot = new THREE.Group()
+  scene.add(propsRoot)
+  mountSceneProps(propsRoot, track, () => disposed)
   const car = new THREE.Group()
   scene.add(car)
   mountSu7(car)
+  const nitroFlames = buildNitroFlames()
+  car.add(nitroFlames)
 
   const keys = new Set()
-  const touch = { up: false, down: false, left: false, right: false }
+  const touch = { up: false, down: false, left: false, right: false, boost: false }
 
   let playing = false
   let over = false
   let won = false
   let speed = 0
   let yaw = startYaw
+  let steerInput = 0
+  let lookYaw = startYaw
+  let nitro = 1
+  let boosting = false
   let lap = 1
   let time = 0
   let sector = 0
@@ -126,6 +145,8 @@ export function createRacerGame(root, options = {}) {
     speed: -1,
     lap: -1,
     time: -1,
+    nitro: -1,
+    boosting: false,
     playing: false,
     over: false,
     won: false,
@@ -134,22 +155,27 @@ export function createRacerGame(root, options = {}) {
   function emitHud() {
     const s = Math.round(speed * 3.6)
     const t = Math.floor(time * 10) / 10
+    const n = Math.round(nitro * 100)
     if (
       s === lastHud.speed &&
       lap === lastHud.lap &&
       t === lastHud.time &&
+      n === lastHud.nitro &&
+      boosting === lastHud.boosting &&
       playing === lastHud.playing &&
       over === lastHud.over &&
       won === lastHud.won
     ) {
       return
     }
-    lastHud = { speed: s, lap, time: t, playing, over, won }
+    lastHud = { speed: s, lap, time: t, nitro: n, boosting, playing, over, won }
     onHud({
       speed: s,
       lap,
       laps: LAP_TARGET,
       time,
+      nitro: n,
+      boosting,
       playing,
       over,
       won,
@@ -160,6 +186,13 @@ export function createRacerGame(root, options = {}) {
     car.position.copy(startPos)
     car.position.y = CAR_GROUND_Y
     yaw = startYaw
+    lookYaw = startYaw
+    steerInput = 0
+    nitro = 1
+    boosting = false
+    nitroFlames.visible = false
+    camera.fov = BASE_FOV
+    camera.updateProjectionMatrix()
     car.rotation.set(0, yaw, 0)
     speed = 0
     lap = 1
@@ -205,11 +238,11 @@ export function createRacerGame(root, options = {}) {
     const side = lateral > 0 ? 1 : -1
     const intoWall = forward.dot(normal) * side > 0.2
     if (intoWall) {
-      speed *= 0.78
+      speed *= 0.84
       const targetYaw = Math.atan2(tangent.x, tangent.z)
-      yaw = THREE.MathUtils.lerp(yaw, targetYaw, 0.14)
+      yaw = THREE.MathUtils.lerp(yaw, targetYaw, 0.08)
     } else if (absLat > driveHalf * 0.92) {
-      speed *= 0.92
+      speed *= 0.94
     }
   }
 
@@ -265,26 +298,54 @@ export function createRacerGame(root, options = {}) {
     const brake = pressed('KeyS', 'down') || pressed('ArrowDown', 'down')
     const left = pressed('KeyA', 'left') || pressed('ArrowLeft', 'left')
     const right = pressed('KeyD', 'right') || pressed('ArrowRight', 'right')
-    const steer = (left ? 1 : 0) + (right ? -1 : 0)
+    const wantBoost =
+      keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.boost
+    const targetSteer = (left ? 1 : 0) + (right ? -1 : 0)
+    const steerLambda = targetSteer === 0 ? STEER_RETURN : STEER_RESPONSE
+    steerInput = THREE.MathUtils.damp(steerInput, targetSteer, steerLambda, dt)
 
+    boosting = wantBoost && nitro > 0.02 && !brake && (throttle || speed > 1.2)
     if (throttle) speed += ACCEL * dt
+    if (boosting) {
+      speed += BOOST_ACCEL * dt
+      nitro = Math.max(0, nitro - NITRO_DRAIN * dt)
+    } else {
+      nitro = Math.min(1, nitro + NITRO_RECHARGE * dt)
+    }
     if (brake) speed -= BRAKE * dt
 
     const frame = getTrackFrame(car.position)
     const drag = frame.onRoad ? DRAG : 26
+    const maxSpeed = boosting ? BOOST_MAX_SPEED : MAX_SPEED
 
     if (speed > 0) speed = Math.max(0, speed - drag * dt)
     else if (speed < 0) speed = Math.min(0, speed + drag * dt)
-    speed = THREE.MathUtils.clamp(speed, -MAX_SPEED * 0.25, MAX_SPEED)
+    if (!boosting && speed > MAX_SPEED) {
+      speed = THREE.MathUtils.damp(speed, MAX_SPEED, 3.4, dt)
+    }
+    speed = THREE.MathUtils.clamp(speed, -MAX_SPEED * 0.25, maxSpeed)
 
-    const steerFactor = THREE.MathUtils.clamp(Math.abs(speed) / 6, 0.35, 1)
-    yaw += steer * STEER_RATE * steerFactor * dt
+    const speedAbs = Math.abs(speed)
+    const lowSpeed = THREE.MathUtils.clamp(speedAbs / 5.2, 0.18, 1)
+    const highSpeed = THREE.MathUtils.lerp(
+      1,
+      0.38,
+      THREE.MathUtils.clamp((speedAbs - 9) / 14, 0, 1),
+    )
+    const steerFactor = lowSpeed * highSpeed
+    const steerSign = speed < -0.4 ? -1 : 1
+    yaw += steerInput * STEER_RATE * steerFactor * steerSign * dt
 
     const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw))
     car.position.addScaledVector(forward, speed * dt)
 
     car.rotation.y = yaw
-    car.rotation.z = THREE.MathUtils.lerp(car.rotation.z, -steer * 0.16 * steerFactor, 0.18)
+    car.rotation.z = THREE.MathUtils.damp(
+      car.rotation.z,
+      -steerInput * 0.11 * steerFactor,
+      9,
+      dt,
+    )
 
     let f2 = getTrackFrame(car.position, trackHint)
     resolveTrackBounds(f2, forward)
@@ -292,6 +353,11 @@ export function createRacerGame(root, options = {}) {
     resolveStuck(dt, throttle, f2)
 
     car.position.y = CAR_GROUND_Y
+    nitroFlames.visible = boosting
+    if (boosting) {
+      const pulse = 0.86 + Math.sin(time * 28) * 0.14
+      nitroFlames.scale.set(pulse, pulse, 0.9 + pulse * 0.35)
+    }
     updateTailLights(brake)
     updateProgress(car.position)
   }
@@ -308,22 +374,29 @@ export function createRacerGame(root, options = {}) {
   }
 
   function updateCamera(dt) {
-    const back = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw))
+    lookYaw = THREE.MathUtils.damp(lookYaw, yaw, 8.5, dt)
+    const back = new THREE.Vector3(-Math.sin(lookYaw), 0, -Math.cos(lookYaw))
     const desired = car.position
       .clone()
-      .add(back.multiplyScalar(11))
+      .add(back.multiplyScalar(boosting ? 12.2 : 11))
       .add(new THREE.Vector3(0, 4.2, 0))
     camera.position.lerp(desired, 1 - Math.exp(-7 * dt))
     camera.lookAt(
-      car.position.x + Math.sin(yaw) * 16,
+      car.position.x + Math.sin(lookYaw) * 16,
       car.position.y + 2.6,
-      car.position.z + Math.cos(yaw) * 16,
+      car.position.z + Math.cos(lookYaw) * 16,
     )
+    const targetFov = boosting ? BOOST_FOV : BASE_FOV
+    const nextFov = THREE.MathUtils.damp(camera.fov, targetFov, 6, dt)
+    if (Math.abs(nextFov - camera.fov) > 0.01) {
+      camera.fov = nextFov
+      camera.updateProjectionMatrix()
+    }
   }
 
   function onKeyDown(e) {
     keys.add(e.code)
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) {
       e.preventDefault()
     }
   }
@@ -729,10 +802,37 @@ function buildEnvironment(scene, track) {
   scene.add(ground)
 
   buildRoadMesh(scene, track.frames)
-  buildStreetLamps(scene, track.frames)
-  buildCity(scene, track)
-  buildCoast(scene, track)
+  buildCoastTerrain(scene, track)
   buildCrosswalk(scene, track.frames[0])
+}
+
+/** 先铺程序化场景，模型到位后再换成网上的轻量道具 */
+function mountSceneProps(root, track, isDisposed) {
+  const fallback = new THREE.Group()
+  root.add(fallback)
+  buildStreetLamps(fallback, track.frames)
+  buildCity(fallback, track)
+  buildCoastProps(fallback, track)
+
+  loadPropLibrary().then((lib) => {
+    if (isDisposed() || !lib) return
+    root.remove(fallback)
+    disposeObject(fallback)
+    buildModeledLamps(root, track.frames, lib)
+    buildModeledCity(root, track, lib)
+    buildModeledCoast(root, track, lib)
+  })
+}
+
+function disposeObject(root) {
+  root.traverse((obj) => {
+    if (obj.geometry) obj.geometry.dispose()
+    const mats = obj.material ? (Array.isArray(obj.material) ? obj.material : [obj.material]) : []
+    for (const mat of mats) {
+      if (mat.map) mat.map.dispose()
+      mat.dispose()
+    }
+  })
 }
 
 function pushRoadStrip(positions, uvs, indices, frames, half, y = 0.04) {
@@ -1250,7 +1350,7 @@ function createSoccerTexture() {
   return tex
 }
 
-function buildCoast(scene, track) {
+function buildCoastTerrain(scene, track) {
   const { frames, bounds } = track
   const half = TRACK_WIDTH / 2
   const sand = new THREE.MeshBasicMaterial({ color: 0xcbb892, side: THREE.DoubleSide })
@@ -1270,7 +1370,11 @@ function buildCoast(scene, track) {
   ocean.rotation.x = -Math.PI / 2
   ocean.position.set(bounds.maxX + 458, -0.05, bounds.cz)
   scene.add(ocean)
+}
 
+function buildCoastProps(scene, track) {
+  const { frames, bounds } = track
+  const half = TRACK_WIDTH / 2
   const palmMats = {
     trunk: new THREE.MeshStandardMaterial({ color: 0x7a5632, roughness: 0.86 }),
     leaf: new THREE.MeshStandardMaterial({ color: 0x3d8a48, roughness: 0.7 }),
@@ -1411,6 +1515,384 @@ function buildCoast(scene, track) {
       sit: false,
     })
   }
+}
+
+function buildModeledLamps(root, frames, lib) {
+  if (!lib.lamps.length) {
+    buildStreetLamps(root, frames)
+    return
+  }
+  const half = TRACK_WIDTH / 2
+  const lampStep = Math.max(8, Math.round(frames.length / 56))
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < frames.length; i += lampStep) {
+      const f = frames[i]
+      const dist = half + 2.6
+      const lamp = placeProp(root, pickProp(lib.lamps, i + (side > 0 ? 2 : 0)), {
+        x: f.point.x + f.normal.x * side * dist,
+        z: f.point.z + f.normal.z * side * dist,
+        yaw: Math.atan2(-side * f.normal.x, -side * f.normal.z),
+        height: 5.4,
+      })
+      if (lamp) lamp.rotation.y += side > 0 ? 0 : Math.PI
+    }
+  }
+}
+
+function buildModeledCity(root, track, lib) {
+  const frames = track.frames
+  const bounds = track.bounds
+  const half = TRACK_WIDTH / 2
+  const signMats = SHOPS.map(([label, bg]) => new THREE.MeshBasicMaterial({ map: createSignTexture(label, bg) }))
+  const rings = [
+    { dist: 16.5, along: 6.6, depth: 5.8, h0: 8, h1: 22, step: 16.4, pool: [...lib.shops, ...lib.low] },
+    { dist: 25.0, along: 7.8, depth: 6.6, h0: 14, h1: 34, step: 11.2, pool: lib.mid.length ? lib.mid : lib.shops },
+    { dist: 34.2, along: 8.6, depth: 7.2, h0: 18, h1: 46, step: 12.4, pool: lib.tall.length ? lib.tall : lib.mid },
+    { dist: 44.0, along: 9.4, depth: 8.0, h0: 24, h1: 62, step: 13.6, pool: lib.tall.length ? lib.tall : lib.mid },
+  ]
+
+  for (let ring = 0; ring < rings.length; ring++) {
+    const { dist, along, depth, h0, h1, step, pool } = rings[ring]
+    if (!pool.length) continue
+    for (const side of [-1, 1]) {
+      let traveled = 0
+      let nextAt = ring === 0 ? 0 : rings[0].step * 0.5 + ring * 0.6
+      for (let i = 0; i < frames.length; i++) {
+        const f = frames[i]
+        const shore = shoreWeight(f, bounds)
+        const skip = (shore > 0.15 && side === seawardSide(f, bounds)) || (shore > 0.55 && ring > 0)
+        if (!skip && traveled + 0.01 >= nextAt) {
+          const wobble = Math.abs(Math.sin(i * 0.73 + side * 1.9 + ring * 2.4))
+          const spike = Math.abs(Math.sin(i * 0.19 + side * 0.6 + ring))
+          const height = Math.max(8, Math.round((h0 + wobble * (h1 - h0) * 0.72 + spike * (h1 - h0) * 0.38) / 2) * 2)
+          const spot = spotBeside(f, side, dist)
+          placeProp(root, pickProp(pool, i * 3 + ring * 11 + (side > 0 ? 5 : 0)), {
+            x: spot.x,
+            z: spot.z,
+            yaw: spot.yaw,
+            height,
+            maxSpan: Math.max(along, depth) * 1.15,
+          })
+          nextAt += step
+        }
+        const next = frames[(i + 1) % frames.length]
+        traveled += f.point.distanceTo(next.point)
+      }
+    }
+  }
+
+  const scale = frames.length / 320
+  const shopStep = Math.max(8, Math.round(5.5 * scale))
+  for (let i = 6; i < frames.length; i += shopStep) {
+    for (const side of [-1, 1]) {
+      const f = frames[i]
+      if (shoreWeight(f, bounds) > 0.35) continue
+      const kind = (i + (side > 0 ? 3 : 0)) % SHOPS.length
+      const spot = spotBeside(f, side, half + 6.2)
+      const shop = new THREE.Group()
+      const body = pickProp(lib.shops.length ? lib.shops : lib.low, kind + i)
+      placeProp(shop, body, { height: 4.6 + (kind % 3) * 0.35, maxSpan: 5.1, yaw: 0 })
+      if (lib.awnings.length) {
+        placeProp(shop, pickProp(lib.awnings, kind), {
+          y: 0,
+          z: 2.15,
+          height: 2.3,
+          maxSpan: 4.4,
+        })
+      }
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.85), signMats[kind])
+      sign.position.set(0, 2.7, 2.35)
+      shop.add(sign)
+      if (lib.market.length && kind % 2 === 0) {
+        placeProp(shop, pickProp(lib.market, kind), {
+          x: 1.7,
+          z: 2.4,
+          height: 1.15,
+          maxSpan: 1.4,
+        })
+      }
+      shop.position.set(spot.x, 0, spot.z)
+      shop.rotation.y = spot.yaw
+      root.add(shop)
+    }
+  }
+
+  const personStep = Math.round(7 * scale)
+  for (let i = 2; i < frames.length; i += personStep) {
+    const side = i % (personStep * 2) === 2 ? 1 : -1
+    const f = frames[i]
+    if (shoreWeight(f, bounds) > 0.45 && side === seawardSide(f, bounds)) continue
+    const spot = spotBeside(f, side, half + 2.35)
+    if (lib.people.length) {
+      placeProp(root, pickProp(lib.people, i), {
+        x: spot.x,
+        z: spot.z,
+        yaw: spot.yaw,
+        height: 1.72,
+      })
+    }
+    if (i % (personStep * 2) === 2 && lib.pets.length) {
+      const petSpot = spotBeside(f, side, half + 3.15)
+      placeProp(root, pickProp(lib.pets, i), {
+        x: petSpot.x,
+        z: petSpot.z,
+        yaw: petSpot.yaw + Math.PI / 2,
+        height: 0.62,
+      })
+    }
+    if (i % (personStep * 3) === 2 && lib.street.length) {
+      const deco = spotBeside(f, side, half + 4.4)
+      placeProp(root, pickProp(lib.street, i), {
+        x: deco.x,
+        z: deco.z,
+        yaw: deco.yaw,
+        height: 0.9,
+        maxSpan: 1.8,
+      })
+    }
+    if (i % (personStep * 4) === 2 && lib.trees.length && shoreWeight(f, bounds) < 0.2) {
+      const tree = spotBeside(f, side, half + 9.4)
+      placeProp(root, pickProp(lib.trees, i), {
+        x: tree.x,
+        z: tree.z,
+        yaw: tree.yaw,
+        height: 4.8 + (i % 3) * 0.4,
+      })
+    }
+  }
+}
+
+function buildModeledCoast(root, track, lib) {
+  const { frames, bounds } = track
+  const half = TRACK_WIDTH / 2
+  const towelMats = [0xff6b6b, 0x4dabf7, 0xffd166, 0xffffff].map(
+    (color) => new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
+  )
+  const towelGeo = new THREE.PlaneGeometry(1.5, 0.7)
+  const ringMats = [0xff6b6b, 0xffd43b, 0x4dabf7, 0xff8fab, 0xffffff].map(
+    (color) => new THREE.MeshBasicMaterial({ color }),
+  )
+  const ringGeo = new THREE.TorusGeometry(0.62, 0.18, 8, 16)
+  const propMats = {
+    pole: new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.5 }),
+    courtGeo: new THREE.PlaneGeometry(6.2, 10.2),
+    court: new THREE.MeshBasicMaterial({ color: 0x3d9a58 }),
+    line: new THREE.MeshBasicMaterial({ color: 0xf4f7fb }),
+    net: new THREE.MeshBasicMaterial({ color: 0xdfe7ef, transparent: true, opacity: 0.72 }),
+    netGeo: new THREE.BoxGeometry(6.1, 0.95, 0.05),
+    postGeo: new THREE.CylinderGeometry(0.05, 0.05, 1.1, 6),
+    goal: new THREE.MeshBasicMaterial({ color: 0xf5f7fa }),
+    goalBarGeo: new THREE.BoxGeometry(3.1, 0.08, 0.08),
+    goalPostGeo: new THREE.BoxGeometry(0.08, 1.7, 0.08),
+    soccerGeo: new THREE.SphereGeometry(0.38, 10, 8),
+    soccer: new THREE.MeshBasicMaterial({ map: createSoccerTexture() }),
+    tennisGeo: new THREE.SphereGeometry(0.2, 8, 6),
+    tennis: new THREE.MeshBasicMaterial({ color: 0xd6f25c }),
+  }
+
+  const palmStep = Math.max(5, Math.round(frames.length / 140))
+  for (let i = 0; i < frames.length; i += palmStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.4) continue
+    const near = beachSpot(frame, bounds, half + 8.5, (i % 3) * 0.4)
+    const far = beachSpot(frame, bounds, half + 18.5, ((i + 2) % 4) * 0.5)
+    if (lib.palms.length) {
+      placeProp(root, pickProp(lib.palms, i), {
+        x: near.x,
+        z: near.z,
+        yaw: near.yaw + i * 0.2,
+        height: 6.4 + (i % 4) * 0.35,
+      })
+      if (i % (palmStep * 2) === 0) {
+        placeProp(root, pickProp(lib.palms, i + 3), {
+          x: far.x,
+          z: far.z,
+          yaw: far.yaw - 0.4,
+          height: 7.2,
+        })
+      }
+    }
+    if (lib.bushes.length && i % (palmStep * 2) === 0) {
+      const bush = beachSpot(frame, bounds, half + 6.4, 1.2)
+      placeProp(root, pickProp(lib.bushes, i), {
+        x: bush.x,
+        z: bush.z,
+        yaw: bush.yaw,
+        height: 1.1,
+      })
+    }
+  }
+
+  const personStep = Math.max(3, Math.round(frames.length / 200))
+  for (let i = 1; i < frames.length; i += personStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.42) continue
+    const dist = half + 7.2 + (i % 5) * 2.1
+    const spot = beachSpot(frame, bounds, dist, ((i % 3) - 1) * 0.8)
+    if (lib.people.length) {
+      placeProp(root, pickProp(lib.people, i + 4), {
+        x: spot.x,
+        z: spot.z,
+        yaw: spot.yaw + (i % 2 === 0 ? 0.6 : -0.8),
+        height: 1.78,
+        pose: i % 3 === 0 ? 'sit' : 'idle',
+      })
+    }
+    if (i % (personStep * 2) === 1 && lib.people.length) {
+      const buddy = beachSpot(frame, bounds, dist + 1.3, 1.1)
+      placeProp(root, pickProp(lib.people, i + 9), {
+        x: buddy.x,
+        z: buddy.z,
+        yaw: buddy.yaw + 1.2,
+        height: 1.74,
+      })
+    }
+    if (lib.crabs.length && i % (personStep * 3) === 1) {
+      const crab = beachSpot(frame, bounds, dist + 2.2, -1.1)
+      placeProp(root, lib.crabs[0], { x: crab.x, z: crab.z, yaw: crab.yaw, height: 0.38 })
+    }
+  }
+
+  const umbrellaStep = Math.max(5, Math.round(frames.length / 120))
+  for (let i = 3; i < frames.length; i += umbrellaStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.48) continue
+    const spot = beachSpot(frame, bounds, half + 11 + (i % 3) * 2.4, 0.4)
+    if (lib.parasols.length) {
+      placeProp(root, pickProp(lib.parasols, i), {
+        x: spot.x,
+        z: spot.z,
+        yaw: spot.yaw,
+        height: 2.7,
+      })
+    }
+    if (lib.lounge.length) {
+      placeProp(root, pickProp(lib.lounge, i), {
+        x: spot.x + frame.tangent.x * 1.15,
+        z: spot.z + frame.tangent.z * 1.15,
+        yaw: spot.yaw + 0.4,
+        height: 0.72,
+      })
+    }
+    const towel = new THREE.Mesh(towelGeo, towelMats[i % towelMats.length])
+    towel.rotation.x = -Math.PI / 2
+    towel.rotation.z = spot.yaw
+    towel.position.set(spot.x + frame.tangent.x * 1.3, 0.04, spot.z + frame.tangent.z * 1.3)
+    root.add(towel)
+  }
+
+  const ringStep = Math.max(6, Math.round(frames.length / 100))
+  for (let i = 2; i < frames.length; i += ringStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.5) continue
+    const onSand = beachSpot(frame, bounds, half + 16 + (i % 3), 0.6)
+    const ring = new THREE.Mesh(ringGeo, ringMats[i % ringMats.length])
+    ring.rotation.x = Math.PI / 2
+    ring.position.set(onSand.x, 0.16, onSand.z)
+    root.add(ring)
+    if (i % (ringStep * 2) === 2) {
+      const inWater = beachSpot(frame, bounds, half + 30 + (i % 4), -0.8)
+      const waterRing = new THREE.Mesh(ringGeo, ringMats[(i + 2) % ringMats.length])
+      waterRing.rotation.x = Math.PI / 2
+      waterRing.position.set(inWater.x, 0.12, inWater.z)
+      root.add(waterRing)
+      if (lib.buoys.length) {
+        const buoy = beachSpot(frame, bounds, half + 36, 1.4)
+        placeProp(root, pickProp(lib.buoys, i), {
+          x: buoy.x,
+          y: 0.02,
+          z: buoy.z,
+          yaw: buoy.yaw,
+          height: 1.4,
+        })
+      }
+    }
+  }
+
+  const boatStep = Math.max(18, Math.round(frames.length / 22))
+  for (let i = 5; i < frames.length; i += boatStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.7 || !lib.boats.length) continue
+    const boat = beachSpot(frame, bounds, half + 42 + (i % 3) * 4, 0)
+    placeProp(root, pickProp(lib.boats, i), {
+      x: boat.x,
+      y: 0.02,
+      z: boat.z,
+      yaw: boat.yaw + 0.5,
+      height: 3.4 + (i % 3) * 0.4,
+      maxSpan: 8,
+    })
+  }
+
+  const tennisStep = Math.max(24, Math.round(frames.length / 14))
+  for (let i = 12; i < frames.length; i += tennisStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.85) continue
+    const spot = beachSpot(frame, bounds, half + 13.8)
+    buildTennisCourt(root, spot.x, spot.z, spot.yaw, propMats)
+    const ballA = beachSpot(frame, bounds, half + 12.2, 2.4)
+    const ballB = beachSpot(frame, bounds, half + 16.8, -2.1)
+    buildBall(root, ballA.x, ballA.z, 0.14, propMats.tennisGeo, propMats.tennis)
+    buildBall(root, ballB.x, ballB.z, 0.14, propMats.tennisGeo, propMats.tennis)
+    const p1 = beachSpot(frame, bounds, half + 11.2, 3.2)
+    const p2 = beachSpot(frame, bounds, half + 17.6, -3.1)
+    if (lib.people.length) {
+      placeProp(root, pickProp(lib.people, i), { x: p1.x, z: p1.z, yaw: p1.yaw, height: 1.76 })
+      placeProp(root, pickProp(lib.people, i + 5), { x: p2.x, z: p2.z, yaw: p2.yaw + Math.PI, height: 1.76 })
+    }
+  }
+
+  const soccerStep = Math.max(16, Math.round(frames.length / 28))
+  for (let i = 8; i < frames.length; i += soccerStep) {
+    const frame = frames[i]
+    if (shoreWeight(frame, bounds) < 0.8) continue
+    const ball = beachSpot(frame, bounds, half + 10.8, 1.6)
+    buildBall(root, ball.x, ball.z, 0.4, propMats.soccerGeo, propMats.soccer)
+    const ballB = beachSpot(frame, bounds, half + 15.2, -1.4)
+    buildBall(root, ballB.x, ballB.z, 0.4, propMats.soccerGeo, propMats.soccer)
+    if (i % (soccerStep * 2) === 8) {
+      const goal = beachSpot(frame, bounds, half + 19.2, 0)
+      buildSoccerGoal(root, goal.x, goal.z, goal.yaw + Math.PI / 2, propMats)
+    }
+    const kicker = beachSpot(frame, bounds, half + 12.2, 0.4)
+    if (lib.people.length) {
+      placeProp(root, pickProp(lib.people, i + 2), {
+        x: kicker.x,
+        z: kicker.z,
+        yaw: kicker.yaw + 0.4,
+        height: 1.76,
+      })
+    }
+  }
+}
+
+function buildNitroFlames() {
+  const group = new THREE.Group()
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0x7fe7ff,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  })
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: 0xfff4c8,
+    transparent: true,
+    opacity: 0.92,
+    depthWrite: false,
+  })
+  const flameGeo = new THREE.ConeGeometry(0.13, 1.05, 8)
+  const coreGeo = new THREE.ConeGeometry(0.06, 0.62, 8)
+  for (const x of [-0.36, 0.36]) {
+    const flame = new THREE.Mesh(flameGeo, mat)
+    flame.rotation.x = -Math.PI / 2
+    flame.position.set(x, 0.34, -2.28)
+    const core = new THREE.Mesh(coreGeo, coreMat)
+    core.rotation.x = -Math.PI / 2
+    core.position.set(x, 0.34, -2.02)
+    group.add(flame, core)
+  }
+  group.visible = false
+  return group
 }
 
 /** 载入社区 SU7 模型；失败时退回程序化车身 */
